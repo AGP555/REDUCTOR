@@ -1,0 +1,7 @@
+- pdfjs-dist 4.10.38 (Apache-2.0)
+- xlsx 0.18.5 (Apache-2.0)
+- mammoth 1.13.1 (BSD-2-Clause)
+- turndown 7.2.5 (MIT)
+- turndown-plugin-gfm 1.0.2 (MIT)
+- hyparquet 1.34.3 (MIT)
+- hyparquet-writer 0.18.6 (MIT)
