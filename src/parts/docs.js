@@ -1,0 +1,228 @@
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(0)+' KB':(b/1048576).toFixed(1).replace('.',',')+' MB';
+const tok=n=>n<1000?n+'':n<1e6?(n/1000).toFixed(n<1e4?1:0).replace('.',',')+' mil':(n/1e6).toFixed(1).replace('.',',')+' M';
+function toast(t){const el=$('toast');el.textContent=t;el.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.remove('on'),3200)}
+const base=n=>n.replace(/\.[^.]+$/,'')||'documento';
+const safe=s=>String(s).replace(/[\\/:*?"<>|]+/g,'_').trim()||'hoja';
+
+/* ---- pestañas ---- */
+const tabs=$('tabs');
+function show(t){
+  for(const b of tabs.children)b.setAttribute('aria-pressed',b.dataset.t===t);
+  $('tMedia').hidden=t!=='media';$('tDocs').hidden=t!=='docs';document.querySelector('.foot').hidden=t!=='media';
+  document.body.style.paddingBottom=t==='media'?'':'40px';
+  try{localStorage.setItem('reductor-tab',t)}catch(e){}
+}
+tabs.addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.t)});
+try{const t=localStorage.getItem('reductor-tab');if(t==='docs')show('docs')}catch(e){}
+
+/* ---- carga perezosa de librerías ---- */
+const loaded={};
+function script(src){return loaded[src]||(loaded[src]=new Promise((r,j)=>{const s=document.createElement('script');s.src=src;s.onload=r;s.onerror=()=>{delete loaded[src];j(new Error('No se pudo cargar una pieza de la app. Comprueba la conexión y prueba otra vez.'))};document.head.appendChild(s)}))}
+let pdfjs=null;
+async function getPdf(){if(!pdfjs){const u=new URL('lib/pdf.min.mjs',location.href).href;pdfjs=await import(u);pdfjs.GlobalWorkerOptions.workerSrc=new URL('lib/pdf.worker.min.mjs',location.href).href}return pdfjs}
+const getXlsx=()=>script('lib/xlsx.js').then(()=>window.XLSX);
+const getPq=()=>script('lib/parquet.js').then(()=>window.PQ);
+async function getTd(){await script('lib/turndown.js');await script('lib/turndown-gfm.js');const t=new TurndownService({headingStyle:'atx',bulletListMarker:'-',codeBlockStyle:'fenced',emDelimiter:'*'});t.use(turndownPluginGfm.gfm);t.remove(['script','style','img']);return t}
+
+/* ---- tipos ---- */
+function kindOf(f){
+  const n=f.name.toLowerCase(),t=f.type;
+  if(/\.pdf$/.test(n)||t==='application/pdf')return'pdf';
+  if(/\.docx$/.test(n))return'docx';
+  if(/\.(xlsx|xlsm|xls|ods|xlsb|numbers)$/.test(n))return'sheet';
+  if(/\.(csv|tsv)$/.test(n)||t==='text/csv')return'sheet';
+  if(/\.parquet$/.test(n))return'parquet';
+  if(/\.json$/.test(n))return'json';
+  if(/\.html?$/.test(n)||t==='text/html')return'html';
+  if(/\.(txt|md|markdown|log|xml)$/.test(n)||/^text\//.test(t))return'text';
+  if(/\.doc$/.test(n))return'doc';
+  return null;
+}
+const LABEL={pdf:'PDF',docx:'Word',sheet:'Hoja de cálculo',parquet:'Parquet',json:'JSON',html:'Página web',text:'Texto'};
+const CAN={pdf:['md','txt','csv','json'],docx:['md','txt','csv'],sheet:['csv','md','json','parquet','txt'],parquet:['csv','md','json','txt'],json:['csv','md','parquet','txt','json'],html:['md','txt','csv'],text:['md','txt']};
+const HINT={md:'Markdown: ideal para PDF y Word. Las hojas de cálculo salen como tablas.',csv:'CSV: ideal para Excel y tablas. En PDF intenta reconstruir las tablas (funciona con tablas sencillas).',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.'};
+
+/* ---- utilidades de texto y tablas ---- */
+const tidy=s=>s.replace(/\r\n?/g,'\n').replace(/[ \t ]+\n/g,'\n').replace(/[ \t]{2,}/g,' ').replace(/\n{3,}/g,'\n\n').trim()+'\n';
+const csvCell=v=>{if(v==null)return'';v=v instanceof Date?v.toISOString().slice(0,v.getUTCHours()||v.getUTCMinutes()?16:10):String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const toCsv=rows=>rows.map(r=>r.map(csvCell).join(',')).join('\n')+'\n';
+const mdCell=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).replace(/\|/g,'\\|').replace(/\r?\n/g,' ');
+function toMdTable(rows){
+  if(!rows.length)return'';const w=Math.max(...rows.map(r=>r.length));const pad=r=>{const o=r.slice();while(o.length<w)o.push('');return o};
+  const [h,...b]=rows.map(pad);return['| '+h.map(mdCell).join(' | ')+' |','|'+h.map(()=>'---').join('|')+'|',...b.map(r=>'| '+r.map(mdCell).join(' | ')+' |')].join('\n')+'\n';
+}
+function trimRows(rows){
+  rows=rows.filter(r=>r.some(v=>v!=null&&v!==''));
+  let w=0;for(const r of rows)for(let i=r.length-1;i>=0;i--)if(r[i]!=null&&r[i]!==''){w=Math.max(w,i+1);break}
+  return rows.map(r=>{const o=r.slice(0,w);while(o.length<w)o.push(null);return o});
+}
+function headers(row){const seen={};return row.map((v,i)=>{let h=(v==null||v==='')?'columna_'+(i+1):String(v).trim();if(seen[h])h+='_'+(++seen[h]);else seen[h]=1;return h})}
+function toObjects(rows){if(!rows.length)return[];const h=headers(rows[0]);return rows.slice(1).map(r=>Object.fromEntries(h.map((k,i)=>[k,r[i] instanceof Date?csvCell(r[i]):(r[i]??null)])))}
+async function toParquet(rows){
+  const PQ=await getPq();if(rows.length<1)throw new Error('La tabla está vacía');
+  const h=headers(rows[0]),body=rows.slice(1);
+  const columnData=h.map((name,i)=>{
+    let vals=body.map(r=>r[i] instanceof Date?csvCell(r[i]):(r[i]===''?null:r[i]??null));
+    const nn=vals.filter(v=>v!=null);
+    let type='STRING';
+    if(nn.length&&nn.every(v=>typeof v==='number'))type='DOUBLE';
+    else if(nn.length&&nn.every(v=>typeof v==='boolean'))type='BOOLEAN';
+    else vals=vals.map(v=>v==null?null:typeof v==='object'?JSON.stringify(v):String(v));
+    return{name,data:vals,type};
+  });
+  return new Blob([PQ.parquetWriteBuffer({columnData})],{type:'application/vnd.apache.parquet'});
+}
+const textOut=(name,text,mime)=>({name,blob:new Blob([text],{type:(mime||'text/plain')+';charset=utf-8'}),text});
+
+/* ---- PDF ---- */
+async function readPdf(file){
+  const pdfjs=await getPdf();
+  const doc=await pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false}).promise;
+  const pages=[];
+  for(let p=1;p<=doc.numPages;p++){
+    const page=await doc.getPage(p),tc=await page.getTextContent(),H=page.view[3]-page.view[1],Y0=page.view[1];
+    const items=tc.items.filter(i=>i.str&&i.str.trim()).map(i=>({s:i.str,x:i.transform[4],y:i.transform[5],h:Math.hypot(i.transform[2],i.transform[3])||i.height||10,w:i.width}));
+    items.sort((a,b)=>b.y-a.y||a.x-b.x);
+    const lines=[];
+    for(const it of items){if(!it.s.trim()&&!lines.length)continue;
+      const L=lines[lines.length-1];
+      if(L&&Math.abs(L.y-it.y)<=Math.max(2,it.h*.35))L.items.push(it);else lines.push({y:it.y,items:[it]});
+    }
+    for(const L of lines){L.items.sort((a,b)=>a.x-b.x);L.h=Math.max(...L.items.map(i=>i.h));L.x=L.items[0].x;
+      let s='',cells=[],cur='',last=null;
+      for(const i of L.items){if(last){const gap=i.x-(last.x+last.w);if(gap>L.h*.6){cells.push(cur.trim());cur=''}else if(gap>L.h*.15&&!/\s$/.test(cur)&&!/^\s/.test(i.s))cur+=' '}
+        cur+=i.s;last=i}
+      cells.push(cur.trim());L.cells=cells.filter((c,k)=>c||k);L.text=L.cells.join(' ').replace(/\s+/g,' ').trim()}
+    const ls=lines.filter(l=>l.text);for(const l of ls)l.edge=(l.y-Y0)>H*.93||(l.y-Y0)<H*.07;pages.push(ls);page.cleanup();
+  }
+  await doc.destroy();
+  // quitar cabeceras y pies repetidos y números de página
+  if(pages.length>=3){const key=t=>t.replace(/\d+/g,'#').toLowerCase(),cnt={};
+    for(const pg of pages){const seen=new Set();for(const l of pg.filter(l=>l.edge)){const k=key(l.text);if(!seen.has(k)){seen.add(k);cnt[k]=(cnt[k]||0)+1}}}
+    for(const pg of pages)for(let i=pg.length-1;i>=0;i--){const l=pg[i],k=key(l.text);if(l.edge&&(cnt[k]>=pages.length*.6||/^(p[aá]g(ina)?\.?\s*)?\d+(\s*(de|\/)\s*\d+)?$/i.test(l.text)))pg.splice(i,1)}}
+  if(!pages.some(p=>p.length))throw new Error('Este PDF no tiene texto (parece escaneado). No se puede convertir aquí.');
+  return pages;
+}
+function pdfMd(pages,plain){
+  const all=pages.flat(),sz={};for(const l of all){const k=Math.round(l.h);sz[k]=(sz[k]||0)+l.text.length}
+  const body=+Object.entries(sz).sort((a,b)=>b[1]-a[1])[0][0];
+  const blocks=[];let para=null,prev=null;
+  const push=(t,kind)=>blocks.push({t,kind});
+  const flush=()=>{if(para){push(para.t,para.kind);para=null}};
+  const BUL=/^[•▪◦●○■□➢►\-–*]\s*/;
+  for(const pg of pages){prev=null;
+    for(let i=0;i<pg.length;i++){const l=pg[i],t=l.text,r=l.h/body;
+      // tabla: 2+ líneas seguidas con el mismo nº de celdas (>=2)
+      if(!plain&&l.cells.length>=2){let j=i;while(j+1<pg.length&&pg[j+1].cells.length===l.cells.length)j++;
+        if(j>i){flush();push(toMdTable(pg.slice(i,j+1).map(x=>x.cells)).trim(),'table');i=j;prev=null;continue}}
+      if(!plain&&r>=1.15&&t.length<140){flush();push((r>=1.7?'# ':r>=1.35?'## ':'### ')+t,'h');prev=null;continue}
+      if(BUL.test(t)){flush();para={t:'- '+t.replace(BUL,''),kind:'li'};prev=l;continue}
+      if(/^\d+[.)]\s/.test(t)){flush();para={t,kind:'li'};prev=l;continue}
+      const gap=prev?prev.y-l.y:0;
+      if(para&&prev&&gap<l.h*1.9&&Math.abs(prev.h-l.h)<1.5){para.t=/[-‐]$/.test(para.t)&&/^[a-záéíóúñ]/.test(t)?para.t.slice(0,-1)+t:para.t+' '+t}
+      else{flush();para={t,kind:'p'}}
+      prev=l}
+    flush()}
+  let out='';blocks.forEach((b,k)=>{const p=blocks[k-1];out+=(k?(p.kind==='li'&&b.kind==='li'?'\n':'\n\n'):'')+b.t});
+  return tidy(out);
+}
+function pdfRows(pages){const all=pages.flat(),t=all.filter(l=>l.cells.length>=2);return(t.length>=2?t:all).map(l=>l.cells.length?l.cells:[l.text])}
+
+/* ---- conversiones ---- */
+async function sheetsOf(it){
+  const f=it.file,n=f.name.toLowerCase();
+  if(it.kind==='parquet'){const PQ=await getPq();const buf=await f.arrayBuffer();const objs=await PQ.parquetReadObjects({file:buf});const h=objs.length?Object.keys(objs[0]):[];
+    return[{name:base(f.name),rows:[h,...objs.map(o=>h.map(k=>{const v=o[k];return typeof v==='bigint'?Number(v):v instanceof Date?v:(v!=null&&typeof v==='object')?JSON.stringify(v):v}))]}]}
+  if(it.kind==='json'){let j=JSON.parse(await f.text());if(!Array.isArray(j)){const arr=Object.values(j).find(Array.isArray);if(arr)j=arr;else j=[j]}
+    if(j.every(Array.isArray))return[{name:base(f.name),rows:j}];
+    const h=[...new Set(j.flatMap(o=>o&&typeof o==='object'?Object.keys(o):['valor']))];
+    return[{name:base(f.name),rows:[h,...j.map(o=>h.map(k=>{const v=o&&typeof o==='object'?o[k]:o;return v!=null&&typeof v==='object'?JSON.stringify(v):v??null}))]}]}
+  const X=await getXlsx();
+  const wb=/\.(csv|tsv)$/.test(n)?X.read(await f.text(),{type:'string',cellDates:true,FS:/\.tsv$/.test(n)?'\t':undefined}):X.read(new Uint8Array(await f.arrayBuffer()),{type:'array',cellDates:true});
+  return wb.SheetNames.map(s=>({name:s,rows:trimRows(X.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:null,blankrows:false}))})).filter(s=>s.rows.length);
+}
+async function convert(it,to){
+  const f=it.file,b=base(f.name),k=it.kind;
+  if(!CAN[k].includes(to))throw new Error(LABEL[k]+' no se puede pasar a '+to.toUpperCase()+'. Prueba con '+CAN[k].map(x=>x.toUpperCase()).join(', ')+'.');
+  if(k==='pdf'){const pages=await readPdf(f);
+    if(to==='md')return[textOut(b+'.md',pdfMd(pages,false),'text/markdown')];
+    if(to==='txt')return[textOut(b+'.txt',pdfMd(pages,true))];
+    if(to==='json')return[textOut(b+'.json',JSON.stringify(pages.map((p,i)=>({pagina:i+1,texto:pdfMd([p],true).trim()}))),'application/json')];
+    if(to==='csv')return[textOut(b+'.csv',toCsv(pdfRows(pages)),'text/csv')]}
+  if(k==='docx'||k==='html'){
+    let html;if(k==='docx'){await script('lib/mammoth.js');html=(await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value}else html=await f.text();
+    const dom=new DOMParser().parseFromString(html,'text/html');
+    if(to==='csv'){const ts=[...dom.querySelectorAll('table')];if(!ts.length)throw new Error('Este documento no tiene tablas para pasar a CSV.');
+      return ts.map((t,i)=>textOut(b+(ts.length>1?'_tabla'+(i+1):'')+'.csv',toCsv([...t.rows].map(r=>[...r.cells].map(c=>c.textContent.trim()))),'text/csv'))}
+    if(to==='txt'){let t;if(k==='docx')t=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value;
+      else{dom.querySelectorAll('script,style').forEach(e=>e.remove());dom.querySelectorAll('td,th').forEach(e=>e.append('\t'));dom.querySelectorAll('p,div,li,h1,h2,h3,h4,h5,h6,tr,br,section,article,header,footer,blockquote,pre').forEach(e=>e.append('\n'));t=dom.body.textContent||''}
+      return[textOut(b+'.txt',tidy(t))]}
+    const td=await getTd(),tabs=[];
+    for(const t of [...dom.querySelectorAll('table')].reverse()){const rows=[...t.rows].map(r=>[...r.cells].map(c=>c.textContent.trim()));const ph=dom.createElement('p');ph.textContent='TABLA'+tabs.length+'XQZ';tabs.push(toMdTable(trimRows(rows)).trim());t.replaceWith(ph)}
+    let md=td.turndown(dom.body.innerHTML);tabs.forEach((m,i)=>{md=md.replace('TABLA'+i+'XQZ',m)});
+    return[textOut(b+'.md',tidy(md),'text/markdown')]}
+  if(k==='text'){const t=tidy(await f.text());return[textOut(b+(to==='md'?'.md':'.txt'),t,to==='md'?'text/markdown':'text/plain')]}
+  // tablas
+  const sheets=await sheetsOf(it);if(!sheets.length)throw new Error('No hay datos en este archivo.');
+  const many=sheets.length>1,nm=s=>b+(many?'_'+safe(s.name):'');
+  if(to==='csv')return sheets.map(s=>textOut(nm(s)+'.csv',toCsv(s.rows),'text/csv'));
+  if(to==='md')return[textOut(b+'.md',sheets.map(s=>(many?'## '+s.name+'\n\n':'')+toMdTable(s.rows)).join('\n'),'text/markdown')];
+  if(to==='txt')return[textOut(b+'.txt',sheets.map(s=>(many?s.name+'\n':'')+s.rows.map(r=>r.map(v=>v==null?'':v instanceof Date?csvCell(v):String(v)).join('\t')).join('\n')).join('\n\n')+'\n')];
+  if(to==='json'){const o=many?Object.fromEntries(sheets.map(s=>[s.name,toObjects(s.rows)])):toObjects(sheets[0].rows);return[textOut(b+'.json',JSON.stringify(o),'application/json')]}
+  if(to==='parquet'){const outs=[];for(const s of sheets)outs.push({name:nm(s)+'.parquet',blob:await toParquet(s.rows)});return outs}
+}
+
+/* ---- lista ---- */
+let docs=[],dseq=0,dbusy=false,target='md';
+try{const t=localStorage.getItem('reductor-docfmt');if(CAN.sheet.concat('md').includes(t))target=t}catch(e){}
+function setFmt(f){target=f;for(const b of $('dfmt').children)b.setAttribute('aria-pressed',b.dataset.f===f);$('dhint').textContent=HINT[f];try{localStorage.setItem('reductor-docfmt',f)}catch(e){}for(const d of docs)if(!dbusy){d.outs=null;d.err='';d.status='pend'}drender()}
+$('dfmt').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!dbusy)setFmt(b.dataset.f)});
+function dadd(files){for(const f of files){const kind=kindOf(f);
+  if(kind==='doc'){toast('«'+f.name+'» es un Word antiguo (.doc). Guárdalo como .docx y vuelve a probar.');continue}
+  if(!kind){toast('«'+f.name+'» no es un tipo de documento que sepa convertir.');continue}
+  docs.push({id:++dseq,file:f,kind,status:'pend'})}drender()}
+$('dpick').addEventListener('change',e=>{const fs=[...(e.target.files||[])];if(fs.length)dadd(fs);setTimeout(()=>{e.target.value=''},0)});
+const dd=$('ddrop');['dragenter','dragover'].forEach(t=>dd.addEventListener(t,e=>{e.preventDefault();dd.classList.add('over')}));
+['dragleave','drop'].forEach(t=>dd.addEventListener(t,e=>{e.preventDefault();dd.classList.remove('over')}));dd.addEventListener('drop',e=>dadd([...e.dataTransfer.files]));
+const ICON={pdf:'PDF',docx:'DOC',sheet:'XLS',parquet:'PQ',json:'{ }',html:'WEB',text:'TXT'};
+function dcard(d){
+  let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';
+  if(!CAN[d.kind].includes(target))meta+=`<br><span class="bad">No se puede pasar a ${target.toUpperCase()}. Elige ${CAN[d.kind].map(x=>x.toUpperCase()).join(', ')}.</span>`;
+  if(d.status==='work'){meta+=' · Convirtiendo…';bar='<div class="bar"><i style="width:60%"></i></div>'}
+  if(d.status==='err')meta+=`<br><span class="bad">${esc(d.err)}</span>`;
+  if(d.outs){meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
+    acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
+  return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
+    <div><div class="nm">${esc(d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
+}
+function drender(){
+  $('dlist').innerHTML=docs.length?docs.map(dcard).join(''):'<div class="empty">Aún no has elegido ningún documento.</div>';
+  const pend=docs.filter(d=>!d.outs&&d.status!=='err'&&CAN[d.kind].includes(target)).length;
+  $('dgo').disabled=dbusy||!pend;$('dgo').textContent=dbusy?'Convirtiendo…':'Convertir';$('dclear').hidden=!docs.length||dbusy;
+}
+const pick=v=>{const[a,b]=v.split(':');const d=docs.find(x=>x.id==a);return d&&d.outs&&d.outs[+b]};
+$('dlist').addEventListener('click',async e=>{
+  const t=e.target.closest('button');if(!t)return;const ds=t.dataset;
+  if(ds.ddel){docs=docs.filter(d=>d.id!=ds.ddel);drender();return}
+  const o=pick(ds.dsh||ds.ddl||ds.dcp||'');if(!o)return;
+  if(ds.ddl){const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Guardado en la carpeta Descargas.')}
+  if(ds.dcp){try{await navigator.clipboard.writeText(o.text);toast('Copiado. Pégalo en el chat de Claude.')}catch(x){toast('No se pudo copiar. Usa «Compartir» o «Descargar».')}}
+  if(ds.dsh){const file=new File([o.blob],o.name,{type:/\.csv$/.test(o.name)?'text/csv':o.text!=null?'text/plain':'application/octet-stream'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(x){}}else toast('Este navegador no deja compartir este archivo. Usa «Descargar».')}
+});
+$('dclear').addEventListener('click',()=>{docs=[];drender()});
+$('dgo').addEventListener('click',async()=>{
+  if(dbusy)return;dbusy=true;drender();
+  for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
+    d.status='work';drender();
+    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.message||'No se pudo convertir'}
+    drender()}
+  dbusy=false;drender();
+});
+setFmt(target);
+}
+</script>

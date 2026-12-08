@@ -1,0 +1,34 @@
+<section id="tDocs" hidden>
+  <div class="drop" id="ddrop">
+    <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1b0f0a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
+    <strong>Elegir documentos</strong>
+    <span>PDF, Word, Excel, CSV, Parquet, JSON, HTML o texto.</span>
+    <input id="dpick" type="file" multiple aria-label="Elegir documentos">
+  </div>
+  <h2>Convertir a</h2>
+  <div class="seg seg5" id="dfmt">
+    <button data-f="md" aria-pressed="true">Markdown<small>Texto con títulos y tablas</small></button>
+    <button data-f="csv" aria-pressed="false">CSV<small>Tablas, lo más ligero</small></button>
+    <button data-f="txt" aria-pressed="false">Texto<small>Solo el texto</small></button>
+    <button data-f="json" aria-pressed="false">JSON<small>Datos estructurados</small></button>
+    <button data-f="parquet" aria-pressed="false">Parquet<small>Tablas grandes, para código</small></button>
+  </div>
+  <p class="note" id="dhint" style="margin-top:10px"></p>
+  <h2>Tus documentos</h2>
+  <div class="list" id="dlist"><div class="empty">Aún no has elegido ningún documento.</div></div>
+  <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
+  <details style="margin-top:22px">
+    <summary>¿Qué formato elijo para pasárselo a Claude?</summary>
+    <div class="set help">
+      <ol>
+        <li><b>Markdown</b> para textos (PDF, Word): conserva títulos, listas y tablas y gasta muchos menos tokens que el PDF.</li>
+        <li><b>CSV</b> para tablas y Excel: es el formato más compacto. Un Excel con varias hojas da un CSV por hoja.</li>
+        <li><b>Texto</b> cuando solo importa el contenido, sin formato.</li>
+        <li><b>JSON</b> si quieres los datos con nombre de columna en cada fila.</li>
+        <li><b>Parquet</b> para tablas muy grandes que Claude vaya a analizar con código. No se puede leer pegándolo en el chat: adjunta el archivo.</li>
+      </ol>
+      <p style="margin:0">El número de <b>tokens</b> es una estimación (unos 4 caracteres por token). Con <b>Copiar</b> puedes pegar el resultado directamente en el chat.</p>
+      <p style="margin:0">Los PDF escaneados (fotos de papel) no tienen texto dentro y no se pueden convertir aquí.</p>
+    </div>
+  </details>
+</section>
