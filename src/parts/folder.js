@@ -27,7 +27,7 @@ $('fpick').addEventListener('click',async()=>{
   if(window.showDirectoryPicker){
     try{dirH=await showDirectoryPicker({mode:'readwrite',id:'reductor'})}catch(e){if(e&&e.name==='AbortError')return;dirH=null;$('fdir').click();return}
     fname=dirH.name;st('Leyendo la carpeta «'+fname+'»…');const fs=[];
-    try{await walk(dirH,'',fs,0)}catch(e){st('No pude leer la carpeta: '+(e.message||e));return}
+    try{await walk(dirH,'',fs,0)}catch(e){st('No pude leer la carpeta. '+errText(e));return}
     distribute(fs);
   }else $('fdir').click();
 });
@@ -55,7 +55,7 @@ $('frun').addEventListener('click',async()=>{
     lastList=[...window.__media.outs(),...window.__docs.outs()];
     if(!lastList.length){st('No salió ningún archivo. Mira en cada pestaña qué ha fallado.');return}
     if(dirH){try{const n=await writeAll(lastList);st('Listo: '+n+' archivo'+(n>1?'s':'')+' guardado'+(n>1?'s':'')+' en «'+fname+'\\reducidas».');toast('Guardado en la carpeta «reducidas».');$('fsave').hidden=true;return}
-      catch(e){st('No pude guardar en la carpeta ('+(e.message||e)+'). Usa «Descargar todo».')}}
+      catch(e){st('No pude guardar en la carpeta. '+errText(e)+' También puedes usar «Descargar todo».')}}
     else st('Listo: '+lastList.length+' archivo'+(lastList.length>1?'s':'')+'. Pulsa «Descargar todo» para guardarlos en Descargas.');
     $('fsave').hidden=false;
   }finally{btn.disabled=false;btn.textContent='Procesar todo';window.__folderRun=false}

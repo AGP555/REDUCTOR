@@ -105,7 +105,7 @@ async function readPdf(file){
   if(pages.length>=3){const key=t=>t.replace(/\d+/g,'#').toLowerCase(),cnt={};
     for(const pg of pages){const seen=new Set();for(const l of pg.filter(l=>l.edge)){const k=key(l.text);if(!seen.has(k)){seen.add(k);cnt[k]=(cnt[k]||0)+1}}}
     for(const pg of pages)for(let i=pg.length-1;i>=0;i--){const l=pg[i],k=key(l.text);if(l.edge&&(cnt[k]>=pages.length*.6||/^(p[aá]g(ina)?\.?\s*)?\d+(\s*(de|\/)\s*\d+)?$/i.test(l.text)))pg.splice(i,1)}}
-  if(!pages.some(p=>p.length))throw new Error('Este PDF no tiene texto (parece escaneado). No se puede convertir aquí.');
+  if(!pages.some(p=>p.length))throw Object.assign(new Error('notext'),{que:'Este PDF no tiene texto: parece escaneado (fotos de páginas).',hacer:'Haz fotos o capturas de las páginas y conviértelas aquí como «fotos con texto».'});
   return pages;
 }
 function pdfMd(pages,plain){
@@ -221,8 +221,9 @@ async function sheetsOf(it){
     const h=[...new Set(j.flatMap(o=>o&&typeof o==='object'?Object.keys(o):['valor']))];
     return[{name:base(f.name),rows:[h,...j.map(o=>h.map(k=>{const v=o&&typeof o==='object'?o[k]:o;return v!=null&&typeof v==='object'?JSON.stringify(v):v??null}))]}]}
   if(/\.(csv|tsv)$/.test(n)||f.type==='text/csv'){const text=await readText(f),d=/\.tsv$/.test(n)?'\t':sniff(text);return[{name:base(f.name),rows:typeCols(trimRows(parseCsv(text,d)),d)}]}
-  const X=await getXlsx();
-  const wb=X.read(new Uint8Array(await f.arrayBuffer()),{type:'array',cellDates:true,dense:true});
+  const X=await getXlsx(),bytes=new Uint8Array(await f.arrayBuffer());
+  if(/\.(xlsx|xlsm|xlsb|ods|numbers)$/.test(n)&&!(bytes[0]===0x50&&bytes[1]===0x4B))throw Object.assign(new Error('notzip'),{que:'Esta hoja de cálculo está dañada o no es un Excel de verdad.',hacer:'Ábrela en Excel, guárdala de nuevo como .xlsx y vuelve a probar.'});
+  const wb=X.read(bytes,{type:'array',cellDates:true,dense:true});
   return wb.SheetNames.map(s=>({name:s,rows:trimRows(X.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:null,blankrows:false}))})).filter(s=>s.rows.length);
 }
 async function convert(it,to){
@@ -274,7 +275,7 @@ function dcard(d){
   let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';
   if(!CAN[d.kind].includes(target))meta+=`<br><span class="bad">No se puede pasar a ${target.toUpperCase()}. Elige ${CAN[d.kind].map(x=>x.toUpperCase()).join(', ')}.</span>`;
   if(d.status==='work'){meta+=' · '+(d.step?d.step+(d.pct?' '+Math.round(d.pct*100)+'%':'')+'…':'Convirtiendo…');bar=`<div class="bar"><i style="width:${d.pct?Math.round(d.pct*100):15}%"></i></div>`}
-  if(d.status==='err')meta+=`<br><span class="bad">${esc(d.err)}</span>`;
+  if(d.status==='err')meta+=errHtml(d.err);
   if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
@@ -300,7 +301,7 @@ async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
   for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
-    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.name==='RangeError'?'El archivo es demasiado grande para la memoria de este dispositivo. Prueba en el ordenador o con CSV.':(e&&e.message||'No se pudo convertir')}
+    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=friendly(e)}
     drender()}
   if(ocrW){try{await ocrW.terminate()}catch(e){}ocrW=null}
   dbusy=false;drender();
