@@ -54,7 +54,8 @@
     <label class="fl">Buscar en todo<input id="fvq" type="search" placeholder="Escribe una palabra o número…"></label>
     <h3>Filas que quieres</h3>
     <div id="fvconds"></div>
-    <button class="btn ghost sm" id="fvadd">＋ Añadir condición</button>
+    <div class="acts" style="margin-top:0"><button class="btn ghost sm" id="fvadd">＋ Añadir condición</button><label class="btn ghost sm" style="display:inline-flex;align-items:center">Cargar filtro desde un archivo<input type="file" id="fvlist" class="vh" accept=".txt,.csv,.xlsx,.xls,.ods"></label></div>
+    <p class="note" style="margin:6px 0 0">Para cargar un filtro desde un archivo (Excel, CSV o texto): en la primera fila pon el título de la columna (por ejemplo «Paciente») y debajo los valores que quieres. Si pones varias columnas, se crea un filtro para cada una.</p>
     <h3>Columnas que quieres</h3>
     <div class="acts" style="margin:0 0 8px"><button class="btn ghost sm" id="fvall">Todas</button><button class="btn ghost sm" id="fvnone">Ninguna</button></div>
     <div class="chips" id="fvcols"></div>

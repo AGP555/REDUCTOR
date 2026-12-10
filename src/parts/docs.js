@@ -420,6 +420,7 @@ function fvUpdate(){clearTimeout(fvT);fvT=setTimeout(()=>{
 },150)}
 $('fvsheet').addEventListener('change',e=>{fv.sheet=+e.target.value;loadSheetUi()});
 $('fvq').addEventListener('input',e=>{curF().q=e.target.value;fvUpdate()});
+$('fvlist').addEventListener('change',e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f||!fv)return;loadList(f,null).then(t=>{toast(t);drawConds();fvUpdate()}).catch(x=>toast(errText(x)))});
 $('fvadd').addEventListener('click',()=>{const col=H()[0];curF().conds.push({col,op:defOp(col),val:'',val2:'',vals:[]});drawConds();fvUpdate();const last=$('fvconds').lastElementChild;if(last)last.scrollIntoView({block:'nearest'})});
 const condOf=el=>{const box=el.closest('.cond');return box?curF().conds[+box.dataset.k]:null};
 function onVal(e){const el=e.target,c=condOf(el);if(!c)return;
@@ -427,19 +428,27 @@ function onVal(e){const el=e.target,c=condOf(el);if(!c)return;
   else if(el.dataset.v!=null){const box=el.closest('.vals'),all=new Set([...box.querySelectorAll('input')].map(x=>x.dataset.v));c.vals=(c.vals||[]).filter(v=>!all.has(v)).concat([...box.querySelectorAll('input:checked')].map(x=>x.dataset.v));const ta=el.closest('.cond').querySelector('textarea');if(ta)ta.value=c.vals.join('\n');fvUpdate()}
   else if(el.dataset.f==='list'&&e.type!=='change'){c.vals=parseList(el.value);fvUpdate()}}
 function parseList(t){const out=[],seen=new Set();for(let l of String(t).split(/\r?\n/)){for(let v of (/[;\t]/.test(l)?l.split(/[;\t]/).slice(0,1):[l])){v=v.replace(/^"|"$/g,'').trim();const k=nrm(v);if(v&&!seen.has(k)){seen.add(k);out.push(v)}}}return out}
+async function readGrid(file){
+  if(/\.(xlsx|xls|ods)$/i.test(file.name)){const X=await getXlsx(),wb=X.read(new Uint8Array(await file.arrayBuffer()),{type:'array'});return X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:false,defval:''})}
+  const t=await readText(file);return parseCsv(t,sniff(t)).map(r=>r.map(v=>String(v??'')));
+}
+/* La primera fila del archivo indica la columna a filtrar (si coincide con el título de una columna de los datos) */
 async function loadList(file,c){
-  let vals;
-  if(/\.(xlsx|xls|ods)$/i.test(file.name)){const X=await getXlsx(),wb=X.read(new Uint8Array(await file.arrayBuffer()),{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
-    vals=X.utils.sheet_to_json(ws,{header:1,raw:false,defval:''}).map(r=>String(r[0]??'')).filter(Boolean)}
-  else vals=parseList(await readText(file)).map(v=>v);
-  if(vals.length&&nrm(vals[0])===nrm(c.col))vals.shift();
-  c.vals=parseList(vals.join('\n'));c.listOpen=true;return c.vals.length}
+  const rows=(await readGrid(file)).filter(r=>r.some(v=>String(v).trim()));if(!rows.length)throw Object.assign(new Error('empty'),{que:'El archivo de la lista está vacío.'});
+  const h=H(),f=curF(),m=rows[0].map((v,j)=>({j,col:h.find(x=>nrm(x)===nrm(v))})).filter(x=>x.col),msgs=[];
+  if(m.length){m.forEach((x,k)=>{const vals=parseList(rows.slice(1).map(r=>r[x.j]??'').join('\n'));
+      let cc=k===0&&c?c:f.conds.find(q=>q.col===x.col&&(q.op==='in'||q.op==='notin'));if(!cc){cc={col:x.col,op:'in',val:'',val2:'',vals:[]};f.conds.push(cc)}
+      cc.col=x.col;if(cc.op!=='notin')cc.op='in';cc.vals=vals;cc.listOpen=true;msgs.push('«'+x.col+'»: '+vals.length+' valor'+(vals.length!==1?'es':''))});
+    return 'Filtro cargado. '+msgs.join(' · ')+'.'}
+  if(!c)throw Object.assign(new Error('nohdr'),{que:'No encuentro la columna a filtrar.',hacer:'Pon en la primera fila del archivo el título de la columna tal y como aparece en tus datos (por ejemplo «'+(h[0]||'Paciente')+'») y debajo un valor por fila.'});
+  c.vals=parseList(rows.map(r=>r[0]??'').join('\n'));c.listOpen=true;
+  return c.vals.length+' valores cargados en «'+c.col+'». (La primera fila no coincide con ningún título de columna, así que también se ha usado como valor.)'}
 $('fvconds').addEventListener('input',onVal);$('fvconds').addEventListener('keyup',onVal);
 $('fvconds').addEventListener('change',e=>{const el=e.target,c=condOf(el);if(!c)return;
   if(el.dataset.f==='col'){c.col=el.value;c.op=defOp(c.col);c.val=c.val2='';c.vals=[];drawConds()}
   else if(el.dataset.f==='op'){c.op=el.value;drawConds()}
   else if(el.dataset.f==='list'){c.vals=parseList(el.value);c.listOpen=true;drawConds()}
-  else if(el.dataset.f==='listfile'){const f=el.files&&el.files[0];if(f){loadList(f,c).then(n=>{toast(n+' valor'+(n!==1?'es':'')+' cargado'+(n!==1?'s':'')+' de «'+f.name+'».');drawConds();fvUpdate()}).catch(x=>toast(errText(x)))}return}
+  else if(el.dataset.f==='listfile'){const f=el.files&&el.files[0];if(f){loadList(f,c).then(t=>{toast(t);drawConds();fvUpdate()}).catch(x=>toast(errText(x)))}return}
   else onVal(e);fvUpdate()});
 $('fvconds').addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('lst')){const c=condOf(d);if(c)c.listOpen=d.open}},true);
 $('fvconds').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){curF().conds.splice(+b.dataset.del,1);drawConds();fvUpdate()}});
