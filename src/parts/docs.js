@@ -39,12 +39,13 @@ function kindOf(f){
   if(/\.json$/.test(n))return'json';
   if(/\.html?$/.test(n)||t==='text/html')return'html';
   if(/\.(txt|md|markdown|log|xml)$/.test(n)||/^text\//.test(t))return'text';
+  if(/\.(jpe?g|png|webp|heic|heif|bmp|gif|tiff?)$/.test(n)||/^image\//.test(t))return'image';
   if(/\.doc$/.test(n))return'doc';
   return null;
 }
-const LABEL={pdf:'PDF',docx:'Word',sheet:'Hoja de cálculo',parquet:'Parquet',json:'JSON',html:'Página web',text:'Texto'};
-const CAN={pdf:['md','txt','csv','json'],docx:['md','txt','csv'],sheet:['csv','md','json','parquet','txt'],parquet:['csv','md','json','txt'],json:['csv','md','parquet','txt','json'],html:['md','txt','csv'],text:['md','txt']};
-const HINT={md:'Markdown: ideal para PDF y Word. Las hojas de cálculo salen como tablas.',csv:'CSV: ideal para Excel y tablas. En PDF intenta reconstruir las tablas (funciona con tablas sencillas).',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.'};
+const LABEL={image:'Foto con texto',pdf:'PDF',docx:'Word',sheet:'Hoja de cálculo',parquet:'Parquet',json:'JSON',html:'Página web',text:'Texto'};
+const CAN={image:['md','txt','json'],pdf:['md','txt','csv','json'],docx:['md','txt','csv'],sheet:['csv','md','json','parquet','txt'],parquet:['csv','md','json','txt'],json:['csv','md','parquet','txt','json'],html:['md','txt','csv'],text:['md','txt']};
+const HINT={md:'Markdown: ideal para PDF, Word y fotos con texto (tickets, apuntes, documentos). Las hojas de cálculo salen como tablas.',csv:'CSV: ideal para Excel y tablas. En PDF intenta reconstruir las tablas (funciona con tablas sencillas).',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.'};
 
 /* ---- utilidades de texto y tablas ---- */
 const tidy=s=>s.replace(/\r\n?/g,'\n').replace(/[ \t ]+\n/g,'\n').replace(/[ \t]{2,}/g,' ').replace(/\n{3,}/g,'\n\n').trim()+'\n';
@@ -132,6 +133,47 @@ function pdfMd(pages,plain){
 }
 function pdfRows(pages){const all=pages.flat(),t=all.filter(l=>l.cells.length>=2);return(t.length>=2?t:all).map(l=>l.cells.length?l.cells:[l.text])}
 
+/* ---- OCR de fotos ---- */
+let ocrW=null,ocrLog=null;
+async function getOcr(){
+  if(!ocrW){await script('lib/ocr/tesseract.min.js');const u=x=>new URL(x,location.href).href;
+    ocrW=await Tesseract.createWorker(['spa','eng'],1,{workerPath:u('lib/ocr/worker.min.js'),corePath:u('lib/ocr/'),langPath:u('lib/ocr/lang'),workerBlobURL:false,logger:m=>ocrLog&&ocrLog(m)})}
+  return ocrW;
+}
+async function photoCanvas(file){
+  let src,w,h;
+  try{const bm=await createImageBitmap(file,{imageOrientation:'from-image'});src=bm;w=bm.width;h=bm.height}
+  catch(e){const u=URL.createObjectURL(file),img=new Image();img.src=u;try{await img.decode()}catch(x){throw new Error('No se pudo abrir esta foto. Si es HEIC, pásala antes a JPG con la pestaña «Fotos y vídeos».')}src=img;w=img.naturalWidth;h=img.naturalHeight}
+  const s=Math.min(1,2600/Math.max(w,h)),c=document.createElement('canvas');c.width=Math.round(w*s);c.height=Math.round(h*s);
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(src,0,0,c.width,c.height);if(src.close)src.close();return c;
+}
+async function ocr(d,to){
+  const c=await photoCanvas(d.file);
+  ocrLog=m=>{if(m.status==='recognizing text'){d.pct=m.progress;d.step='Leyendo texto'}else d.step='Preparando el lector de texto';dpaint()};
+  const w=await getOcr();
+  const {data}=await w.recognize(c,{},{text:true,blocks:true});
+  c.width=c.height=0;ocrLog=null;d.step='';d.pct=0;
+  const paras=[];
+  for(const b of data.blocks||[])for(const p of b.paragraphs||[]){
+    const lines=(p.lines||[]).map(l=>({t:l.text.replace(/\s+/g,' ').trim(),h:l.bbox.y1-l.bbox.y0,c:l.confidence})).filter(l=>l.t&&l.c>30);
+    if(lines.length)paras.push(lines)}
+  if(!paras.length){const t=tidy(data.text||'');if(t.trim().length<3)throw new Error('No encontré texto en esta foto.');paras.push(t.split('\n').filter(Boolean).map(t=>({t,h:10,c:data.confidence})))}
+  const hs=paras.flat().map(l=>l.h).sort((a,b)=>a-b),med=hs[Math.floor(hs.length/2)]||10;
+  const BUL=/^[•▪◦●○■□➢►\-–*·«»©®¢]\s+/,out=[];
+  for(const p of paras){
+    const ph=p.reduce((s,l)=>s+l.h,0)/p.length,txt=p.map(l=>l.t);
+    if(to!=='txt'&&ph>=med*1.25&&txt.join(' ').length<100&&!BUL.test(txt[0])){out.push((ph>=med*1.8?'# ':'## ')+txt.join(' '));continue}
+    if(txt.length>1&&txt.every(t=>BUL.test(t)||/^\d+[.)]\s/.test(t))){out.push(txt.map(t=>BUL.test(t)?'- '+t.replace(BUL,''):t).join('\n'));continue}
+    let s='';for(const t of txt){if(!s)s=BUL.test(t)?'- '+t.replace(BUL,''):t;else if(BUL.test(t))s+='\n- '+t.replace(BUL,'');else s=/[-‐]$/.test(s)&&/^[a-záéíóúñ]/.test(t)?s.slice(0,-1)+t:s+' '+t}
+    out.push(s)}
+  d.conf=Math.round(data.confidence||0);
+  let joined='';out.forEach((t,i)=>{joined+=(i?(/^- /.test(t)&&/^- /.test(out[i-1])?'\n':'\n\n'):'')+t});
+  const text=tidy(joined),b=base(d.file.name);
+  if(to==='json')return[textOut(b+'.json',JSON.stringify({archivo:d.file.name,confianza:d.conf,texto:text.trim()}),'application/json')];
+  return[textOut(b+(to==='md'?'.md':'.txt'),text,to==='md'?'text/markdown':'text/plain')];
+}
+function dpaint(){const n=performance.now();if(n-(dpaint.t||0)<400)return;dpaint.t=n;drender()}
+
 /* ---- conversiones ---- */
 async function sheetsOf(it){
   const f=it.file,n=f.name.toLowerCase();
@@ -148,6 +190,7 @@ async function sheetsOf(it){
 async function convert(it,to){
   const f=it.file,b=base(f.name),k=it.kind;
   if(!CAN[k].includes(to))throw new Error(LABEL[k]+' no se puede pasar a '+to.toUpperCase()+'. Prueba con '+CAN[k].map(x=>x.toUpperCase()).join(', ')+'.');
+  if(k==='image')return ocr(it,to);
   if(k==='pdf'){const pages=await readPdf(f);
     if(to==='md')return[textOut(b+'.md',pdfMd(pages,false),'text/markdown')];
     if(to==='txt')return[textOut(b+'.txt',pdfMd(pages,true))];
@@ -188,13 +231,13 @@ function dadd(files){for(const f of files){if(!f)continue;const kind=kindOf(f);
 $('dpick').addEventListener('change',e=>{const fs=[...(e.target.files||[])];if(fs.length)dadd(fs);setTimeout(()=>{e.target.value=''},0)});
 const dd=$('ddrop');['dragenter','dragover'].forEach(t=>dd.addEventListener(t,e=>{e.preventDefault();dd.classList.add('over')}));
 ['dragleave','drop'].forEach(t=>dd.addEventListener(t,e=>{e.preventDefault();dd.classList.remove('over')}));dd.addEventListener('drop',e=>dadd([...e.dataTransfer.files]));
-const ICON={pdf:'PDF',docx:'DOC',sheet:'XLS',parquet:'PQ',json:'{ }',html:'WEB',text:'TXT'};
+const ICON={image:'OCR',pdf:'PDF',docx:'DOC',sheet:'XLS',parquet:'PQ',json:'{ }',html:'WEB',text:'TXT'};
 function dcard(d){
   let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';
   if(!CAN[d.kind].includes(target))meta+=`<br><span class="bad">No se puede pasar a ${target.toUpperCase()}. Elige ${CAN[d.kind].map(x=>x.toUpperCase()).join(', ')}.</span>`;
-  if(d.status==='work'){meta+=' · Convirtiendo…';bar='<div class="bar"><i style="width:60%"></i></div>'}
+  if(d.status==='work'){meta+=' · '+(d.step?d.step+(d.pct?' '+Math.round(d.pct*100)+'%':'')+'…':'Convirtiendo…');bar=`<div class="bar"><i style="width:${d.pct?Math.round(d.pct*100):15}%"></i></div>`}
   if(d.status==='err')meta+=`<br><span class="bad">${esc(d.err)}</span>`;
-  if(d.outs){meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
+  if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
     <div><div class="nm">${esc((d.file._rel?d.file._rel+'/':'')+d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
@@ -221,6 +264,7 @@ async function runDocs(){
     d.status='work';drender();
     try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.message||'No se pudo convertir'}
     drender()}
+  if(ocrW){try{await ocrW.terminate()}catch(e){}ocrW=null}
   dbusy=false;drender();
 }
 $('dgo').addEventListener('click',()=>runDocs());
