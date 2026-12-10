@@ -328,15 +328,16 @@ const TAB=['sheet','parquet','json'];
 async function loadSheets(d){if(!d.sheets)d.sheets=await sheetsOf(d);return d.sheets}
 const OPS=[['in','es uno de'],['notin','no es ninguno de'],['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['bt','está entre'],['empty','está vacía'],['full','no está vacía']];
 const low=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).toLowerCase().trim();
+const nrm=v=>low(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ');
 function asNum(v){if(typeof v==='number')return v;if(v instanceof Date)return v.getTime();if(v==null)return NaN;const s=String(v).trim();
   let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);if(m)return Date.UTC(+m[3],m[2]-1,+m[1]);
   m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return Date.UTC(+m[1],m[2]-1,+m[3]);
   const t=s.replace(/\s/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN}
 function mkTest(c,i){
-  const q=low(c.val),q2=low(c.val2),nq=asNum(q),nq2=asNum(q2),set=new Set((c.vals||[]).map(low));
+  const q=low(c.val),q2=low(c.val2),nq=asNum(q),nq2=asNum(q2),set=new Set((c.vals||[]).map(nrm));
   switch(c.op){
-    case'in':return set.size?r=>set.has(low(r[i])):null;
-    case'notin':return set.size?r=>!set.has(low(r[i])):null;
+    case'in':return set.size?r=>set.has(nrm(r[i])):null;
+    case'notin':return set.size?r=>!set.has(nrm(r[i])):null;
     case'has':return q?r=>low(r[i]).includes(q):null;
     case'nothas':return q?r=>!low(r[i]).includes(q):null;
     case'eq':return q?r=>{const a=asNum(r[i]);return!isNaN(a)&&!isNaN(nq)?a===nq:low(r[i])===q}:null;
@@ -399,7 +400,9 @@ function loadSheetUi(){const f=curF(),h=H();
 function drawConds(){const f=curF(),h=H(),rows=fvS().rows;
   $('fvconds').innerHTML=f.conds.map((c,k)=>{const i=h.indexOf(c.col),dv=i<0?null:distinct(rows,i,80);
     let val='';
-    if(c.op==='in'||c.op==='notin')val=dv?`<div class="chips vals">${dv.map(([v,n])=>`<label class="chip"><input type="checkbox" data-v="${esc(v)}" ${(c.vals||[]).includes(v)?'checked':''}> ${esc(v)} <small>${n.toLocaleString('es-ES')}</small></label>`).join('')}</div>`:'<p class="note">Esta columna tiene demasiados valores distintos: usa «contiene» o «es igual a».</p>';
+    if(c.op==='in'||c.op==='notin')val=dv?`<div class="chips vals">${dv.map(([v,n])=>`<label class="chip"><input type="checkbox" data-v="${esc(v)}" ${(c.vals||[]).includes(v)?'checked':''}> ${esc(v)} <small>${n.toLocaleString('es-ES')}</small></label>`).join('')}</div>`:'<p class="note">Esta columna tiene muchos valores distintos: pega o carga abajo la lista de los que quieres.</p>';
+    if(c.op==='in'||c.op==='notin'){const vs=c.vals||[],seen=new Set(i<0?[]:(dv||[]).map(([v])=>nrm(v)));
+      val+=`<details class="lst" ${c.listOpen||(!dv&&true)?'open':''}><summary>Pegar o cargar una lista de valores</summary><textarea data-f="list" rows="4" placeholder="Un valor por línea (por ejemplo, un nombre en cada línea)">${esc(vs.join('\n'))}</textarea><div class="acts" style="margin-top:6px"><label class="btn ghost sm" style="display:inline-flex;align-items:center">Cargar lista desde un archivo<input type="file" data-f="listfile" class="vh" accept=".txt,.csv,.xlsx,.xls,.ods"></label></div><p class="note" style="margin:4px 0 0">${vs.length?vs.length.toLocaleString('es-ES')+' valor'+(vs.length>1?'es':'')+' en la lista'+(dv?' · '+vs.filter(v=>seen.has(nrm(v))).length.toLocaleString('es-ES')+' aparecen en estos datos':''):'Sirve también para columnas con muchos valores, como nombres o códigos.'}</p></details>`}
     else if(c.op==='bt')val=`<div class="two"><input data-f="val" value="${esc(c.val||'')}" placeholder="desde (p. ej. 01/10/2025)" aria-label="Desde"><input data-f="val2" value="${esc(c.val2||'')}" placeholder="hasta (p. ej. 31/12/2025)" aria-label="Hasta"></div>`;
     else if(c.op!=='empty'&&c.op!=='full')val=`<input data-f="val" value="${esc(c.val||'')}" placeholder="escribe el valor" aria-label="Valor">`;
     return`<div class="cond" data-k="${k}"><div class="crow"><select data-f="col" aria-label="Columna">${h.map(n=>`<option ${n===c.col?'selected':''}>${esc(n)}</option>`).join('')}</select>
@@ -421,11 +424,24 @@ $('fvadd').addEventListener('click',()=>{const col=H()[0];curF().conds.push({col
 const condOf=el=>{const box=el.closest('.cond');return box?curF().conds[+box.dataset.k]:null};
 function onVal(e){const el=e.target,c=condOf(el);if(!c)return;
   if(el.dataset.f==='val'){c.val=el.value;fvUpdate()}else if(el.dataset.f==='val2'){c.val2=el.value;fvUpdate()}
-  else if(el.dataset.v!=null){c.vals=[...el.closest('.vals').querySelectorAll('input:checked')].map(x=>x.dataset.v);fvUpdate()}}
+  else if(el.dataset.v!=null){const box=el.closest('.vals'),all=new Set([...box.querySelectorAll('input')].map(x=>x.dataset.v));c.vals=(c.vals||[]).filter(v=>!all.has(v)).concat([...box.querySelectorAll('input:checked')].map(x=>x.dataset.v));const ta=el.closest('.cond').querySelector('textarea');if(ta)ta.value=c.vals.join('\n');fvUpdate()}
+  else if(el.dataset.f==='list'&&e.type!=='change'){c.vals=parseList(el.value);fvUpdate()}}
+function parseList(t){const out=[],seen=new Set();for(let l of String(t).split(/\r?\n/)){for(let v of (/[;\t]/.test(l)?l.split(/[;\t]/).slice(0,1):[l])){v=v.replace(/^"|"$/g,'').trim();const k=nrm(v);if(v&&!seen.has(k)){seen.add(k);out.push(v)}}}return out}
+async function loadList(file,c){
+  let vals;
+  if(/\.(xlsx|xls|ods)$/i.test(file.name)){const X=await getXlsx(),wb=X.read(new Uint8Array(await file.arrayBuffer()),{type:'array'}),ws=wb.Sheets[wb.SheetNames[0]];
+    vals=X.utils.sheet_to_json(ws,{header:1,raw:false,defval:''}).map(r=>String(r[0]??'')).filter(Boolean)}
+  else vals=parseList(await readText(file)).map(v=>v);
+  if(vals.length&&nrm(vals[0])===nrm(c.col))vals.shift();
+  c.vals=parseList(vals.join('\n'));c.listOpen=true;return c.vals.length}
 $('fvconds').addEventListener('input',onVal);$('fvconds').addEventListener('keyup',onVal);
 $('fvconds').addEventListener('change',e=>{const el=e.target,c=condOf(el);if(!c)return;
   if(el.dataset.f==='col'){c.col=el.value;c.op=defOp(c.col);c.val=c.val2='';c.vals=[];drawConds()}
-  else if(el.dataset.f==='op'){c.op=el.value;drawConds()}else onVal(e);fvUpdate()});
+  else if(el.dataset.f==='op'){c.op=el.value;drawConds()}
+  else if(el.dataset.f==='list'){c.vals=parseList(el.value);c.listOpen=true;drawConds()}
+  else if(el.dataset.f==='listfile'){const f=el.files&&el.files[0];if(f){loadList(f,c).then(n=>{toast(n+' valor'+(n!==1?'es':'')+' cargado'+(n!==1?'s':'')+' de «'+f.name+'».');drawConds();fvUpdate()}).catch(x=>toast(errText(x)))}return}
+  else onVal(e);fvUpdate()});
+$('fvconds').addEventListener('toggle',e=>{const d=e.target;if(d.classList&&d.classList.contains('lst')){const c=condOf(d);if(c)c.listOpen=d.open}},true);
 $('fvconds').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){curF().conds.splice(+b.dataset.del,1);drawConds();fvUpdate()}});
 $('fvcols').addEventListener('change',()=>{const ch=[...$('fvcols').querySelectorAll('input')];const on=ch.filter(x=>x.checked).map(x=>x.dataset.col);curF().cols=on.length===ch.length?null:on;fvUpdate()});
 $('fvall').addEventListener('click',()=>{curF().cols=null;$('fvcols').querySelectorAll('input').forEach(x=>x.checked=true);fvUpdate()});
