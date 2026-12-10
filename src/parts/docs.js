@@ -249,7 +249,8 @@ async function convert(it,to){
     return[textOut(b+'.md',tidy(md),'text/markdown')]}
   if(k==='text'){const t=tidy(await f.text());return[textOut(b+(to==='md'?'.md':'.txt'),t,to==='md'?'text/markdown':'text/plain')]}
   // tablas
-  const sheets=(await loadSheets(it)).map(s=>({name:s.name,rows:applyF(s.rows,it.filters&&it.filters[s.name])}));if(!sheets.length)throw new Error('No hay datos en este archivo.');
+  await loadSheets(it);if(!it.filters&&!it.notpl){const t=matchTpl(it);if(t)useTpl(it,t)}
+  const sheets=it.sheets.map(s=>({name:s.name,rows:applyF(s.rows,it.filters&&it.filters[s.name])}));if(!sheets.length)throw new Error('No hay datos en este archivo.');
   const fl=it.filters&&Object.values(it.filters).some(isOn)?'_filtrado':'';
   const many=sheets.length>1,b0=b,nm=s=>b0+(many?'_'+safe(s.name):'')+fl;b=b0+fl;
   if(to==='csv')return sheets.map(s=>textOut(nm(s)+'.csv',toCsv(s.rows),'text/csv'));
@@ -262,76 +263,133 @@ async function convert(it,to){
 /* ---- ver y filtrar tablas ---- */
 const TAB=['sheet','parquet','json'];
 async function loadSheets(d){if(!d.sheets)d.sheets=await sheetsOf(d);return d.sheets}
-const OPS=[['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['empty','está vacía'],['full','no está vacía']];
-const low=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).toLowerCase();
+const OPS=[['in','es uno de'],['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['bt','está entre'],['empty','está vacía'],['full','no está vacía']];
+const low=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).toLowerCase().trim();
 function asNum(v){if(typeof v==='number')return v;if(v instanceof Date)return v.getTime();if(v==null)return NaN;const s=String(v).trim();
-  let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);if(m)return Date.UTC(+m[3],m[2]-1,+m[1]);
+  let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);if(m)return Date.UTC(+m[3],m[2]-1,+m[1]);
   m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return Date.UTC(+m[1],m[2]-1,+m[3]);
-  const t=s.replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN}
-function test(row,c){const v=row[c.col],s=low(v),q=String(c.val||'').toLowerCase().trim();
-  switch(c.op){case'has':return!q||s.includes(q);case'nothas':return!q||!s.includes(q);
-    case'eq':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)?a===b:s.trim()===q)}
-    case'ne':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)?a!==b:s.trim()!==q)}
-    case'gt':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)&&a>b)}
-    case'lt':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)&&a<b)}
-    case'empty':return s.trim()==='';case'full':return s.trim()!==''}return true}
+  const t=s.replace(/\s/g,'').replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN}
+function mkTest(c,i){
+  const q=low(c.val),q2=low(c.val2),nq=asNum(q),nq2=asNum(q2),set=new Set((c.vals||[]).map(low));
+  switch(c.op){
+    case'in':return set.size?r=>set.has(low(r[i])):null;
+    case'has':return q?r=>low(r[i]).includes(q):null;
+    case'nothas':return q?r=>!low(r[i]).includes(q):null;
+    case'eq':return q?r=>{const a=asNum(r[i]);return!isNaN(a)&&!isNaN(nq)?a===nq:low(r[i])===q}:null;
+    case'ne':return q?r=>{const a=asNum(r[i]);return!isNaN(a)&&!isNaN(nq)?a!==nq:low(r[i])!==q}:null;
+    case'gt':return isNaN(nq)?null:r=>asNum(r[i])>nq;
+    case'lt':return isNaN(nq)?null:r=>asNum(r[i])<nq;
+    case'bt':if(isNaN(nq)&&isNaN(nq2))return null;return r=>{const a=asNum(r[i]);return!isNaN(a)&&(isNaN(nq)||a>=nq)&&(isNaN(nq2)||a<=nq2)};
+    case'empty':return r=>low(r[i])==='';case'full':return r=>low(r[i])!=='';}
+  return null;
+}
+/* f = {q, cols:[nombres]|null, conds:[{col:nombre,op,val,val2,vals}]} */
 function applyF(rows,f){
-  if(!f||!rows.length)return rows;const w=rows[0].length;
-  const cols=f.cols?f.cols.filter(c=>c<w):[...Array(w).keys()],q=(f.q||'').toLowerCase().trim(),conds=(f.conds||[]).filter(c=>c.col<w);
+  if(!f||!rows.length)return rows;const h=headers(rows[0]),ix=n=>h.indexOf(n);
+  const cols=f.cols?f.cols.map(ix).filter(i=>i>=0):[...h.keys()],q=low(f.q);
+  const tests=(f.conds||[]).map(c=>{const i=ix(c.col);return i<0?null:mkTest(c,i)}).filter(Boolean);
   const out=[cols.map(c=>rows[0][c])];
   for(let i=1;i<rows.length;i++){const r=rows[i];
     if(q&&!r.some(v=>low(v).includes(q)))continue;
-    if(conds.length&&!conds.every(c=>test(r,c)))continue;
+    let ok=true;for(const t of tests)if(!t(r)){ok=false;break}if(!ok)continue;
     out.push(cols.map(c=>r[c]))}
   return out;
 }
-const isOn=f=>f&&((f.q&&f.q.trim())||(f.conds&&f.conds.some(c=>c.val||c.op==='empty'||c.op==='full'))||(f.cols&&f.cols.length));
-let fv=null; // {d, sheet, f}
-const fvS=()=>fv.d.sheets[fv.sheet];
+const isOn=f=>!!f&&(!!(f.q&&f.q.trim())||!!f.cols||(f.conds||[]).some(c=>mkTest(c,0)));
+function distinct(rows,i,max){const s=new Map();for(let r=1;r<rows.length&&r<50001;r++){const v=rows[r][i];if(v==null||v==='')continue;const k=v instanceof Date?csvCell(v):String(v);s.set(k,(s.get(k)||0)+1);if(s.size>max)return null}return[...s.entries()].sort((a,b)=>b[1]-a[1])}
+
+/* ---- plantillas ---- */
+const TPLK='reductor-plantillas';
+const tpls=()=>{try{return JSON.parse(localStorage.getItem(TPLK))||[]}catch(e){return[]}};
+const saveTpls=l=>{try{localStorage.setItem(TPLK,JSON.stringify(l))}catch(e){toast('No se pudieron guardar las plantillas en este navegador.')}};
+const fkey=n=>base(n).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\d+/g,' ').replace(/\b(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre|ene|feb|mar|abr|may|jun|jul|ago|sep|sept|oct|nov|dic|trim|t)\b/g,' ').replace(/[^a-z]+/g,' ').trim();
+function matchTpl(d){
+  if(!d.sheets||!d.sheets.length)return null;const h=headers(d.sheets[0].rows[0]||[]),hs=h.join('|').toLowerCase(),fk=fkey(d.file.name);
+  let best=null,score=0;
+  for(const t of tpls()){
+    const need=[...(t.f.cols||[]),...(t.f.conds||[]).map(c=>c.col)];if(!need.every(n=>h.includes(n)))continue;
+    const sc=(t.headers===hs?2:0)+(t.fkey&&t.fkey===fk?1:0);if(sc>score){score=sc;best=t}}
+  return best;
+}
+function useTpl(d,t){d.tpl=t?t.name:null;d.filters={};if(t)d.filters[d.sheets[0].name]=JSON.parse(JSON.stringify(t.f));d.fmt=t&&t.fmt||null}
+
+let fv=null;
+const fvS=()=>fv.d.sheets[fv.sheet],H=()=>headers(fvS().rows[0]||[]);
 async function openFv(d){
   d.step='Abriendo los datos';d.status='work';drender();
   try{await loadSheets(d)}catch(e){d.status='err';d.err=friendly(e);d.step='';drender();return}
-  d.status=d.outs?'done':'pend';d.step='';drender();
-  if(!d.sheets.length){toast('Este archivo no tiene datos.');return}
-  d.filters=d.filters||{};fv={d,sheet:0};
-  $('fvname').textContent=d.file.name;
+  d.status=d.outs?'done':'pend';d.step='';
+  if(!d.sheets.length){drender();toast('Este archivo no tiene datos.');return}
+  if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
+  d.filters=d.filters||{};drender();fv={d,sheet:0};
+  $('fvname').textContent=d.file.name+(d.tpl?' · plantilla «'+d.tpl+'»':'');
   $('fvsheetw').hidden=d.sheets.length<2;$('fvsheet').innerHTML=d.sheets.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('');
+  $('fvtname').value=d.tpl||'';$('fvtfmt').value=d.fmt||'';
   loadSheetUi();$('fv').hidden=false;document.body.style.overflow='hidden';
 }
 function curF(){const k=fvS().name;return fv.d.filters[k]||(fv.d.filters[k]={q:'',conds:[],cols:null})}
-function loadSheetUi(){const f=curF(),h=headers(fvS().rows[0]||[]);
+function loadSheetUi(){const f=curF(),h=H();
   $('fvq').value=f.q||'';
-  $('fvcols').innerHTML=h.map((n,i)=>`<label class="chip"><input type="checkbox" data-col="${i}" ${!f.cols||f.cols.includes(i)?'checked':''}> ${esc(n)}</label>`).join('');
+  $('fvcols').innerHTML=h.map((n,i)=>`<label class="chip"><input type="checkbox" data-col="${esc(n)}" ${!f.cols||f.cols.includes(n)?'checked':''}> ${esc(n)}</label>`).join('');
   drawConds();fvUpdate()}
-function drawConds(){const f=curF(),h=headers(fvS().rows[0]||[]),rows=fvS().rows;
-  $('fvconds').innerHTML=f.conds.map((c,k)=>{const dl='dl'+k,vals=[...new Set(rows.slice(1,20001).map(r=>r[c.col]).filter(v=>v!=null&&v!=='').map(v=>v instanceof Date?csvCell(v):String(v)))].slice(0,200);
-    return`<div class="cond" data-k="${k}"><select data-f="col" aria-label="Columna">${h.map((n,i)=>`<option value="${i}" ${i===c.col?'selected':''}>${esc(n)}</option>`).join('')}</select>
+function drawConds(){const f=curF(),h=H(),rows=fvS().rows;
+  $('fvconds').innerHTML=f.conds.map((c,k)=>{const i=h.indexOf(c.col),dv=i<0?null:distinct(rows,i,80);
+    let val='';
+    if(c.op==='in')val=dv?`<div class="chips vals">${dv.map(([v,n])=>`<label class="chip"><input type="checkbox" data-v="${esc(v)}" ${(c.vals||[]).includes(v)?'checked':''}> ${esc(v)} <small>${n.toLocaleString('es-ES')}</small></label>`).join('')}</div>`:'<p class="note">Esta columna tiene demasiados valores distintos: usa «contiene» o «es igual a».</p>';
+    else if(c.op==='bt')val=`<div class="two"><input data-f="val" value="${esc(c.val||'')}" placeholder="desde (p. ej. 01/10/2025)" aria-label="Desde"><input data-f="val2" value="${esc(c.val2||'')}" placeholder="hasta (p. ej. 31/12/2025)" aria-label="Hasta"></div>`;
+    else if(c.op!=='empty'&&c.op!=='full')val=`<input data-f="val" value="${esc(c.val||'')}" placeholder="escribe el valor" aria-label="Valor">`;
+    return`<div class="cond" data-k="${k}"><div class="crow"><select data-f="col" aria-label="Columna">${h.map(n=>`<option ${n===c.col?'selected':''}>${esc(n)}</option>`).join('')}</select>
     <select data-f="op" aria-label="Condición">${OPS.map(([v,t])=>`<option value="${v}" ${v===c.op?'selected':''}>${t}</option>`).join('')}</select>
-    <input data-f="val" list="${dl}" value="${esc(c.val||'')}" placeholder="valor" aria-label="Valor" ${c.op==='empty'||c.op==='full'?'hidden':''}><datalist id="${dl}">${vals.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>
-    <button class="x" data-del="${k}" aria-label="Quitar condición" style="position:static">✕</button></div>`}).join('')||'<p class="note">Sin condiciones: se quedan todas las filas.</p>'}
+    <button class="x" data-del="${k}" aria-label="Quitar condición" style="position:static">✕</button></div>${val}<p class="note cn" data-n="${k}"></p></div>`}).join('')||'<p class="note">Sin condiciones: se quedan todas las filas. Pulsa «＋ Añadir condición».</p>'}
+function defOp(col){const i=H().indexOf(col);return i>=0&&distinct(fvS().rows,i,80)?'in':'has'}
 let fvT=null;
 function fvUpdate(){clearTimeout(fvT);fvT=setTimeout(()=>{
   const rows=fvS().rows,f=curF(),out=applyF(rows,f),total=rows.length-1,n=out.length-1,ncol=out[0]?out[0].length:0;
-  $('fvcount').textContent=`${n.toLocaleString('es-ES')} de ${total.toLocaleString('es-ES')} filas · ${ncol} de ${(rows[0]||[]).length} columnas`+(n>50?' · se ven las 50 primeras':'');
+  $('fvcount').textContent=`Quedan ${n.toLocaleString('es-ES')} de ${total.toLocaleString('es-ES')} filas · ${ncol} de ${(rows[0]||[]).length} columnas`+(n>50?' · abajo se ven las 50 primeras':'');
+  $('fvbadge').textContent=`${n.toLocaleString('es-ES')} filas`;
+  f.conds.forEach((c,k)=>{const el=document.querySelector(`[data-n="${k}"]`);if(!el)return;const i=H().indexOf(c.col);el.textContent=i>=0&&mkTest(c,i)?'':'(Esta condición aún no filtra: completa el valor.)'});
   const cell=v=>esc(v==null?'':v instanceof Date?csvCell(v):String(v));
   $('fvtable').innerHTML=ncol?`<thead><tr>${out[0].map(v=>`<th>${cell(v)}</th>`).join('')}</tr></thead><tbody>${out.slice(1,51).map(r=>`<tr>${r.map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody>`:'<tbody><tr><td>Elige al menos una columna.</td></tr></tbody>';
-},200)}
+},150)}
 $('fvsheet').addEventListener('change',e=>{fv.sheet=+e.target.value;loadSheetUi()});
 $('fvq').addEventListener('input',e=>{curF().q=e.target.value;fvUpdate()});
-$('fvadd').addEventListener('click',()=>{curF().conds.push({col:0,op:'has',val:''});drawConds();fvUpdate()});
-$('fvconds').addEventListener('input',e=>{const el=e.target,box=el.closest('.cond');if(!box)return;const c=curF().conds[+box.dataset.k];
-  if(el.dataset.f==='val'){c.val=el.value;fvUpdate()}});
-$('fvconds').addEventListener('change',e=>{const el=e.target,box=el.closest('.cond');if(!box)return;const c=curF().conds[+box.dataset.k];
-  if(el.dataset.f==='col'){c.col=+el.value;c.val='';drawConds()}if(el.dataset.f==='op'){c.op=el.value;drawConds()}fvUpdate()});
+$('fvadd').addEventListener('click',()=>{const col=H()[0];curF().conds.push({col,op:defOp(col),val:'',val2:'',vals:[]});drawConds();fvUpdate();const last=$('fvconds').lastElementChild;if(last)last.scrollIntoView({block:'nearest'})});
+const condOf=el=>{const box=el.closest('.cond');return box?curF().conds[+box.dataset.k]:null};
+function onVal(e){const el=e.target,c=condOf(el);if(!c)return;
+  if(el.dataset.f==='val'){c.val=el.value;fvUpdate()}else if(el.dataset.f==='val2'){c.val2=el.value;fvUpdate()}
+  else if(el.dataset.v!=null){c.vals=[...el.closest('.vals').querySelectorAll('input:checked')].map(x=>x.dataset.v);fvUpdate()}}
+$('fvconds').addEventListener('input',onVal);$('fvconds').addEventListener('keyup',onVal);
+$('fvconds').addEventListener('change',e=>{const el=e.target,c=condOf(el);if(!c)return;
+  if(el.dataset.f==='col'){c.col=el.value;c.op=defOp(c.col);c.val=c.val2='';c.vals=[];drawConds()}
+  else if(el.dataset.f==='op'){c.op=el.value;drawConds()}else onVal(e);fvUpdate()});
 $('fvconds').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){curF().conds.splice(+b.dataset.del,1);drawConds();fvUpdate()}});
-$('fvcols').addEventListener('change',()=>{const ch=[...$('fvcols').querySelectorAll('input')];const on=ch.filter(x=>x.checked).map(x=>+x.dataset.col);curF().cols=on.length===ch.length?null:on;fvUpdate()});
+$('fvcols').addEventListener('change',()=>{const ch=[...$('fvcols').querySelectorAll('input')];const on=ch.filter(x=>x.checked).map(x=>x.dataset.col);curF().cols=on.length===ch.length?null:on;fvUpdate()});
 $('fvall').addEventListener('click',()=>{curF().cols=null;$('fvcols').querySelectorAll('input').forEach(x=>x.checked=true);fvUpdate()});
 $('fvnone').addEventListener('click',()=>{curF().cols=[];$('fvcols').querySelectorAll('input').forEach(x=>x.checked=false);fvUpdate()});
-$('fvreset').addEventListener('click',()=>{fv.d.filters[fvS().name]={q:'',conds:[],cols:null};loadSheetUi()});
+$('fvreset').addEventListener('click',()=>{fv.d.filters[fvS().name]={q:'',conds:[],cols:null};fv.d.tpl=null;fv.d.notpl=true;loadSheetUi()});
+$('fvtfmt').addEventListener('change',e=>{fv.d.fmt=e.target.value||null});
+$('fvtsave').addEventListener('click',()=>{
+  const name=$('fvtname').value.trim();if(!name){toast('Escribe un nombre para la plantilla.');$('fvtname').focus();return}
+  const f=JSON.parse(JSON.stringify(curF())),h=H();
+  const l=tpls().filter(t=>t.name.toLowerCase()!==name.toLowerCase());
+  l.push({name,f,fmt:$('fvtfmt').value||null,headers:h.join('|').toLowerCase(),fkey:fkey(fv.d.file.name),creada:new Date().toLocaleDateString('es-ES')});
+  saveTpls(l);fv.d.tpl=name;fv.d.notpl=false;$('fvname').textContent=fv.d.file.name+' · plantilla «'+name+'»';drawTpls();toast('Plantilla «'+name+'» guardada. Se usará sola con los archivos que tengan las mismas columnas.')});
 function closeFv(){$('fv').hidden=true;document.body.style.overflow='';const d=fv.d;fv=null;d.outs=null;d.err='';if(d.status!=='work')d.status='pend';drender()}
 $('fvok').addEventListener('click',closeFv);$('fvx').addEventListener('click',closeFv);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fv)closeFv()});
-function fsummary(d){if(!d.filters)return'';const parts=[];for(const s of d.sheets||[]){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas, '+(out[0]||[]).length+' columnas')}return parts.length?'Filtro aplicado · '+parts.join(' · '):''}
+function fsummary(d){if(!d.filters||!d.sheets)return d.tpl?'Plantilla «'+d.tpl+'»':'';const parts=[];for(const s of d.sheets){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas, '+(out[0]||[]).length+' columnas')}
+  return(d.tpl?'Plantilla «'+d.tpl+'»'+(d.fmt?' → '+d.fmt.toUpperCase():'')+' · ':'')+(parts.length?'Filtro: '+parts.join(' · '):'')}
+/* lista de plantillas */
+function drawTpls(){const l=tpls();$('tplcount').textContent=l.length?'('+l.length+')':'';
+  $('tpllist').innerHTML=l.length?l.map((t,i)=>`<div class="tpl"><div><b>${esc(t.name)}</b><br><span class="note">${(t.f.conds||[]).length} condición(es) · ${t.f.cols?t.f.cols.length+' columnas':'todas las columnas'}${t.fmt?' · sale en '+t.fmt.toUpperCase():''}${t.creada?' · creada el '+esc(t.creada):''}</span></div><button class="btn ghost sm" data-tdel="${i}">Borrar</button></div>`).join(''):'<p class="note">Aún no tienes plantillas. Créalas desde «Ver y filtrar».</p>'}
+$('tpllist').addEventListener('click',e=>{const b=e.target.closest('[data-tdel]');if(!b)return;const l=tpls(),t=l[+b.dataset.tdel];if(!t)return;
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='¿Seguro? Pulsa otra vez';setTimeout(()=>{b.dataset.sure='';b.textContent='Borrar'},4000);return}
+  l.splice(+b.dataset.tdel,1);saveTpls(l);drawTpls();toast('Plantilla borrada.')});
+$('tplexp').addEventListener('click',()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(tpls(),null,1)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='plantillas-reductor.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Plantillas guardadas en Descargas.')});
+$('tplimp').addEventListener('change',async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
+  try{const inc=JSON.parse(await f.text());if(!Array.isArray(inc))throw new Error('formato');const l=tpls().filter(t=>!inc.some(x=>x.name&&x.name.toLowerCase()===t.name.toLowerCase()));saveTpls(l.concat(inc.filter(x=>x&&x.name&&x.f)));drawTpls();toast(inc.length+' plantilla(s) importada(s).')}
+  catch(x){toast('Ese archivo no es un archivo de plantillas del Reductor.')}});
+drawTpls();
 
 /* ---- lista ---- */
 let docs=[],dseq=0,dbusy=false,target='md';
@@ -378,7 +436,8 @@ async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
   for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
-    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=friendly(e)}
+    try{if(TAB.includes(d.kind)&&!d.filters&&!d.notpl){d.step='Buscando plantilla';drender();await loadSheets(d);const t=matchTpl(d);if(t)useTpl(d,t);d.step=''}
+      d.outs=await convert(d,d.fmt&&CAN[d.kind].includes(d.fmt)?d.fmt:target);d.status='done'}catch(e){d.status='err';d.err=friendly(e)}
     drender()}
   if(ocrW){try{await ocrW.terminate()}catch(e){}ocrW=null}
   dbusy=false;drender();

@@ -17,7 +17,15 @@
   <h2>Tus documentos</h2>
   <div class="list" id="dlist"><div class="empty">Aún no has elegido ningún documento.</div></div>
   <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
-  <details style="margin-top:22px">
+  <details style="margin-top:22px" id="tplbox">
+    <summary>Plantillas guardadas <span id="tplcount"></span></summary>
+    <div class="set">
+      <div id="tpllist"></div>
+      <div class="acts"><button class="btn ghost sm" id="tplexp">Exportar plantillas</button><label class="btn ghost sm" for="tplimp" style="display:inline-flex;align-items:center">Importar plantillas</label><input type="file" id="tplimp" accept=".json,application/json" class="vh"></div>
+      <p class="note">Las plantillas se guardan en este navegador. Para usarlas en otro dispositivo (por ejemplo, del PC al móvil), expórtalas aquí e impórtalas allí.</p>
+    </div>
+  </details>
+  <details style="margin-top:12px">
     <summary>¿Qué formato elijo para pasárselo a Claude?</summary>
     <div class="set help">
       <ol>
@@ -48,6 +56,11 @@
     <h3>Vista previa</h3>
     <p class="note" id="fvcount"></p>
     <div class="scroll prev"><table id="fvtable"></table></div>
-    <div class="ovf"><button class="btn ghost sm" id="fvreset">Quitar filtros</button><button class="btn" id="fvok">Aplicar</button></div>
+    <h3>Guardar como plantilla</h3>
+    <p class="note" style="margin:0 0 8px">Para ficheros que bajas cada mes: la próxima vez que elijas uno con las mismas columnas, se aplicará solo (también al procesar una carpeta entera).</p>
+    <div class="tplrow"><input id="fvtname" placeholder="Nombre, p. ej. Facturación mensual" aria-label="Nombre de la plantilla">
+      <select id="fvtfmt" aria-label="Formato de salida"><option value="">Formato: el elegido arriba</option><option value="csv">Sale en CSV</option><option value="md">Sale en Markdown</option><option value="parquet">Sale en Parquet</option><option value="json">Sale en JSON</option><option value="txt">Sale en Texto</option></select>
+      <button class="btn ghost sm" id="fvtsave">Guardar plantilla</button></div>
+    <div class="ovf"><span class="badge" id="fvbadge"></span><button class="btn ghost sm" id="fvreset">Quitar filtros</button><button class="btn" id="fvok">Aplicar</button></div>
   </div>
 </div>
