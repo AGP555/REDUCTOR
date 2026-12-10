@@ -542,6 +542,7 @@ $('dfvallclr').addEventListener('click',()=>{mergeView=null;allSummary();for(con
 allSummary();
 $('dsrc').addEventListener('change',e=>{addSrc=e.target.checked;try{localStorage.setItem('reductor-origen',addSrc?'1':'0')}catch(x){}setMerge(merge)});
 $('dsrc').checked=addSrc;window.__docs.setMerge=setMerge;
+/*CROSS_JS*/
 setFmt(target);setMerge(merge);
 }
 </script>

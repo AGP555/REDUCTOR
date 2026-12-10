@@ -37,6 +37,7 @@
   <label class="chk"><input type="checkbox" id="dmerge"> Unir todas las tablas en un solo archivo</label>
   <div class="allw" id="dallw" hidden><button class="btn ghost sm" id="dfvall">Ver y filtrar todas juntas</button> <button class="btn ghost sm" id="dfvallclr" hidden>Quitar filtro común</button><p class="note" id="dfvallst" style="margin:6px 0 0"></p></div>
   <label class="chk sub" id="dsrcw" hidden><input type="checkbox" id="dsrc" checked> Añadir la columna «Archivo» con el nombre de cada fichero</label>
+  <div class="xcard"><div><b>Cruzar y resumir tablas</b><span>Como BUSCARX y SUMAR.SI.CONJUNTO de Excel: une tablas por una columna común (por ejemplo, el código de paciente) o saca totales por grupos.</span></div><button class="btn ghost sm" id="cxopen">Cruzar tablas</button></div>
   <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
   <details style="margin-top:22px" id="tplbox">
     <summary>Plantillas guardadas <span id="tplcount"></span></summary>
@@ -71,5 +72,24 @@
       <select id="fvtfmt" aria-label="Formato de salida"><option value="">Formato: el elegido arriba</option><option value="csv">Sale en CSV</option><option value="xlsx">Sale en Excel</option><option value="md">Sale en Markdown</option><option value="parquet">Sale en Parquet</option><option value="json">Sale en JSON</option><option value="txt">Sale en Texto</option></select>
       <button class="btn ghost sm" id="fvtsave">Guardar plantilla</button></div>
     <div class="ovf"><span class="badge" id="fvbadge"></span><button class="btn ghost sm" id="fvreset">Quitar filtros</button><button class="btn" id="fvok">Aplicar</button></div>
+  </div>
+</div>
+
+<div class="ov" id="cx" hidden role="dialog" aria-modal="true" aria-labelledby="cxt">
+  <div class="ovin">
+    <div class="ovh"><h2 id="cxt" style="margin:0">Cruzar y resumir tablas</h2><button class="x" id="cxx" aria-label="Cerrar" style="position:static">✕</button></div>
+    <p class="note">Se usan las tablas que has elegido, con sus filtros o plantillas ya aplicados. Todo se hace en tu dispositivo.</p>
+    <div class="tplrow" id="cxsavedw" hidden style="margin-top:10px;grid-template-columns:minmax(0,1fr) auto auto"><select id="cxsaved" aria-label="Cruces guardados"></select><button class="btn ghost sm" id="cxuse">Usar</button><button class="btn ghost sm" id="cxdel">Borrar</button></div>
+    <div id="cxbody"></div>
+    <h3>Avisos</h3>
+    <div id="cxwarn"></div>
+    <button class="btn ghost sm" id="cxav" hidden>Descargar la lista de avisos</button>
+    <h3>Vista previa</h3>
+    <p class="note" id="cxcount"></p>
+    <div class="scroll prev"><table id="cxtable"></table></div>
+    <h3>Guardar este cruce</h3>
+    <p class="note" style="margin:0 0 8px">Para repetirlo cada mes con ficheros nuevos que tengan las mismas columnas.</p>
+    <div class="tplrow" style="grid-template-columns:minmax(0,1fr) auto"><input id="cxsname" placeholder="Nombre, p. ej. Facturas con pacientes" aria-label="Nombre del cruce"><button class="btn ghost sm" id="cxsave">Guardar cruce</button></div>
+    <div class="ovf"><label class="fl" style="margin:0 auto 0 0;grid-template-columns:auto minmax(0,200px);align-items:center">Nombre<input id="cxname" value="cruce"></label><button class="btn ghost sm" id="cxx2">Cancelar</button><button class="btn" id="cxok">Crear tabla</button></div>
   </div>
 </div>
