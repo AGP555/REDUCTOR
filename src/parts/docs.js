@@ -276,13 +276,14 @@ async function tableOut(b,sheets,to){
 }
 
 /* ---- unir tablas en un solo archivo ---- */
-let merge=false,addSrc=true;
+let merge=false,addSrc=true,mergeView=null,allDoc=null;
 try{merge=localStorage.getItem('reductor-unir')==='1';addSrc=localStorage.getItem('reductor-origen')!=='0'}catch(e){}
 async function runMerge(list){
   const groups=new Map();
   for(const d of list){d.status='work';d.step='Leyendo para unir';drender();
     try{await loadSheets(d);if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
-      for(const sh of d.sheets){const rows=applyF(sh.rows,d.filters&&d.filters[sh.name]);if(!rows.length||!rows[0].length)continue;
+      for(const sh of d.sheets){const rk=headers(sh.rows[0]||[]).join('|').toLowerCase(),useAll=mergeView&&isOn(mergeView.f)&&rk===mergeView.key;
+        const rows=applyF(sh.rows,useAll?mergeView.f:(d.filters&&d.filters[sh.name]));if(!rows.length||!rows[0].length)continue;
         const key=headers(rows[0]).join('|').toLowerCase();let g=groups.get(key);
         if(!g){g={header:rows[0],body:[],docs:[],fmts:new Set(),tpls:new Set(),filt:false,sheet:d.sheets.length>1?sh.name:''};groups.set(key,g)}
         const label=d.file.name+(d.sheets.length>1?' · '+sh.name:'');
@@ -305,12 +306,27 @@ async function runMerge(list){
     d0.step='';drender()}
   for(const d of list)if(d.status==='work'){d.status='pend';d.step=''}
 }
-function setMerge(v){merge=v;$('dmerge').checked=v;const fm=document.getElementById('fmerge');if(fm)fm.checked=v;$('dsrcw').hidden=!v;try{localStorage.setItem('reductor-unir',v?'1':'0')}catch(e){}for(const d of docs)if(!dbusy&&TAB.includes(d.kind)){d.outs=null;d.status='pend';d.note=''}drender()}
+async function openAll(){
+  const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err');if(tab.length<2){toast('Elige al menos dos tablas para verlas juntas.');return}
+  const btn=$('dfvall');btn.disabled=true;btn.textContent='Juntando los datos…';
+  try{const groups=new Map();
+    for(const d of tab){try{await loadSheets(d)}catch(e){d.status='err';d.err=friendly(e);continue}
+      for(const sh of d.sheets){if(!sh.rows.length)continue;const k=headers(sh.rows[0]).join('|').toLowerCase();let g=groups.get(k);if(!g){g={k,header:sh.rows[0],body:[],n:0};groups.set(k,g)}
+        for(let r=1;r<sh.rows.length;r++)g.body.push(sh.rows[r]);g.n++}}
+    const g=[...groups.values()].sort((a,b)=>b.n-a.n||b.body.length-a.body.length)[0];if(!g){toast('No hay datos para juntar.');return}
+    allDoc={id:'all',isAll:true,kind:'sheet',status:'pend',file:{name:'Todas juntas ('+g.n+' tablas con las mismas columnas)'},sheets:[{name:'Todas',rows:[g.header,...g.body]}],key:g.k};
+    if(mergeView&&mergeView.key===g.k)allDoc.filters={Todas:mergeView.f};
+    await openFv(allDoc);
+  }finally{btn.disabled=false;btn.textContent='Ver y filtrar todas juntas'}
+}
+function allClosed(d){mergeView={key:d.key,f:d.filters&&d.filters.Todas||{q:'',conds:[],cols:null}};for(const x of docs)if(TAB.includes(x.kind)){x.outs=null;x.note='';if(x.status!=='err')x.status='pend'}allSummary();drender()}
+function allSummary(){const f=mergeView&&mergeView.f,on=isOn(f);$('dfvallst').textContent=on?'Filtro común: '+((f.conds||[]).filter(c=>mkTest(c,0)).length)+' condición(es)'+(f.cols?', '+f.cols.length+' columnas':'')+(f.q?', búsqueda «'+f.q+'»':'')+'. Se aplica a todas las tablas al unirlas.':'Sin filtro común: cada fichero usa su propio filtro o plantilla.';$('dfvallclr').hidden=!on}
+function setMerge(v){merge=v;$('dmerge').checked=v;const fm=document.getElementById('fmerge');if(fm)fm.checked=v;$('dsrcw').hidden=!v;$('dallw').hidden=!v;try{localStorage.setItem('reductor-unir',v?'1':'0')}catch(e){}for(const d of docs)if(!dbusy&&TAB.includes(d.kind)){d.outs=null;d.status='pend';d.note=''}drender()}
 
 /* ---- ver y filtrar tablas ---- */
 const TAB=['sheet','parquet','json'];
 async function loadSheets(d){if(!d.sheets)d.sheets=await sheetsOf(d);return d.sheets}
-const OPS=[['in','es uno de'],['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['bt','está entre'],['empty','está vacía'],['full','no está vacía']];
+const OPS=[['in','es uno de'],['notin','no es ninguno de'],['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['bt','está entre'],['empty','está vacía'],['full','no está vacía']];
 const low=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).toLowerCase().trim();
 function asNum(v){if(typeof v==='number')return v;if(v instanceof Date)return v.getTime();if(v==null)return NaN;const s=String(v).trim();
   let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);if(m)return Date.UTC(+m[3],m[2]-1,+m[1]);
@@ -320,6 +336,7 @@ function mkTest(c,i){
   const q=low(c.val),q2=low(c.val2),nq=asNum(q),nq2=asNum(q2),set=new Set((c.vals||[]).map(low));
   switch(c.op){
     case'in':return set.size?r=>set.has(low(r[i])):null;
+    case'notin':return set.size?r=>!set.has(low(r[i])):null;
     case'has':return q?r=>low(r[i]).includes(q):null;
     case'nothas':return q?r=>!low(r[i]).includes(q):null;
     case'eq':return q?r=>{const a=asNum(r[i]);return!isNaN(a)&&!isNaN(nq)?a===nq:low(r[i])===q}:null;
@@ -343,7 +360,7 @@ function applyF(rows,f){
   return out;
 }
 const isOn=f=>!!f&&(!!(f.q&&f.q.trim())||!!f.cols||(f.conds||[]).some(c=>mkTest(c,0)));
-function distinct(rows,i,max){const s=new Map();for(let r=1;r<rows.length&&r<50001;r++){const v=rows[r][i];if(v==null||v==='')continue;const k=v instanceof Date?csvCell(v):String(v);s.set(k,(s.get(k)||0)+1);if(s.size>max)return null}return[...s.entries()].sort((a,b)=>b[1]-a[1])}
+function distinct(rows,i,max){const s=new Map();for(let r=1;r<rows.length;r++){const v=rows[r][i];if(v==null||v==='')continue;const k=v instanceof Date?csvCell(v):String(v);s.set(k,(s.get(k)||0)+1);if(s.size>max)return null}return[...s.entries()].sort((a,b)=>b[1]-a[1])}
 
 /* ---- plantillas ---- */
 const TPLK='reductor-plantillas';
@@ -382,7 +399,7 @@ function loadSheetUi(){const f=curF(),h=H();
 function drawConds(){const f=curF(),h=H(),rows=fvS().rows;
   $('fvconds').innerHTML=f.conds.map((c,k)=>{const i=h.indexOf(c.col),dv=i<0?null:distinct(rows,i,80);
     let val='';
-    if(c.op==='in')val=dv?`<div class="chips vals">${dv.map(([v,n])=>`<label class="chip"><input type="checkbox" data-v="${esc(v)}" ${(c.vals||[]).includes(v)?'checked':''}> ${esc(v)} <small>${n.toLocaleString('es-ES')}</small></label>`).join('')}</div>`:'<p class="note">Esta columna tiene demasiados valores distintos: usa «contiene» o «es igual a».</p>';
+    if(c.op==='in'||c.op==='notin')val=dv?`<div class="chips vals">${dv.map(([v,n])=>`<label class="chip"><input type="checkbox" data-v="${esc(v)}" ${(c.vals||[]).includes(v)?'checked':''}> ${esc(v)} <small>${n.toLocaleString('es-ES')}</small></label>`).join('')}</div>`:'<p class="note">Esta columna tiene demasiados valores distintos: usa «contiene» o «es igual a».</p>';
     else if(c.op==='bt')val=`<div class="two"><input data-f="val" value="${esc(c.val||'')}" placeholder="desde (p. ej. 01/10/2025)" aria-label="Desde"><input data-f="val2" value="${esc(c.val2||'')}" placeholder="hasta (p. ej. 31/12/2025)" aria-label="Hasta"></div>`;
     else if(c.op!=='empty'&&c.op!=='full')val=`<input data-f="val" value="${esc(c.val||'')}" placeholder="escribe el valor" aria-label="Valor">`;
     return`<div class="cond" data-k="${k}"><div class="crow"><select data-f="col" aria-label="Columna">${h.map(n=>`<option ${n===c.col?'selected':''}>${esc(n)}</option>`).join('')}</select>
@@ -421,7 +438,7 @@ $('fvtsave').addEventListener('click',()=>{
   const l=tpls().filter(t=>t.name.toLowerCase()!==name.toLowerCase());
   l.push({name,f,fmt:$('fvtfmt').value||null,headers:h.join('|').toLowerCase(),fkey:fkey(fv.d.file.name),creada:new Date().toLocaleDateString('es-ES')});
   saveTpls(l);fv.d.tpl=name;fv.d.notpl=false;$('fvname').textContent=fv.d.file.name+' · plantilla «'+name+'»';drawTpls();toast('Plantilla «'+name+'» guardada. Se usará sola con los archivos que tengan las mismas columnas.')});
-function closeFv(){$('fv').hidden=true;document.body.style.overflow='';const d=fv.d;fv=null;d.outs=null;d.err='';if(d.status!=='work')d.status='pend';drender()}
+function closeFv(){$('fv').hidden=true;document.body.style.overflow='';const d=fv.d;fv=null;d.outs=null;d.err='';if(d.status!=='work')d.status='pend';if(d.isAll)allClosed(d);drender()}
 $('fvok').addEventListener('click',closeFv);$('fvx').addEventListener('click',closeFv);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fv)closeFv()});
 function fsummary(d){if(!d.filters||!d.sheets)return d.tpl?'Plantilla «'+d.tpl+'»':'';const parts=[];for(const s of d.sheets){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas, '+(out[0]||[]).length+' columnas')}
@@ -495,6 +512,9 @@ $('dgo').addEventListener('click',()=>runDocs());
 window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet',xlsx:'Excel'})[target],
   outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length};
 $('dmerge').addEventListener('change',e=>setMerge(e.target.checked));
+$('dfvall').addEventListener('click',openAll);
+$('dfvallclr').addEventListener('click',()=>{mergeView=null;allSummary();for(const x of docs)if(TAB.includes(x.kind)){x.outs=null;x.note='';if(x.status!=='err')x.status='pend'}drender()});
+allSummary();
 $('dsrc').addEventListener('change',e=>{addSrc=e.target.checked;try{localStorage.setItem('reductor-origen',addSrc?'1':'0')}catch(x){}setMerge(merge)});
 $('dsrc').checked=addSrc;window.__docs.setMerge=setMerge;
 setFmt(target);setMerge(merge);
