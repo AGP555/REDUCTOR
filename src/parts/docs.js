@@ -227,7 +227,7 @@ async function sheetsOf(it){
   return wb.SheetNames.map(s=>({name:s,rows:trimRows(X.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:null,blankrows:false}))})).filter(s=>s.rows.length);
 }
 async function convert(it,to){
-  const f=it.file,b=base(f.name),k=it.kind;
+  const f=it.file,k=it.kind;let b=base(f.name);
   if(!CAN[k].includes(to))throw new Error(LABEL[k]+' no se puede pasar a '+to.toUpperCase()+'. Prueba con '+CAN[k].map(x=>x.toUpperCase()).join(', ')+'.');
   if(k==='image')return ocr(it,to);
   if(k==='pdf'){const pages=await readPdf(f);
@@ -249,14 +249,89 @@ async function convert(it,to){
     return[textOut(b+'.md',tidy(md),'text/markdown')]}
   if(k==='text'){const t=tidy(await f.text());return[textOut(b+(to==='md'?'.md':'.txt'),t,to==='md'?'text/markdown':'text/plain')]}
   // tablas
-  const sheets=await sheetsOf(it);if(!sheets.length)throw new Error('No hay datos en este archivo.');
-  const many=sheets.length>1,nm=s=>b+(many?'_'+safe(s.name):'');
+  const sheets=(await loadSheets(it)).map(s=>({name:s.name,rows:applyF(s.rows,it.filters&&it.filters[s.name])}));if(!sheets.length)throw new Error('No hay datos en este archivo.');
+  const fl=it.filters&&Object.values(it.filters).some(isOn)?'_filtrado':'';
+  const many=sheets.length>1,b0=b,nm=s=>b0+(many?'_'+safe(s.name):'')+fl;b=b0+fl;
   if(to==='csv')return sheets.map(s=>textOut(nm(s)+'.csv',toCsv(s.rows),'text/csv'));
   if(to==='md')return[textOut(b+'.md',sheets.map(s=>(many?'## '+s.name+'\n\n':'')+toMdTable(s.rows)).join('\n'),'text/markdown')];
   if(to==='txt')return[textOut(b+'.txt',sheets.map(s=>(many?s.name+'\n':'')+s.rows.map(r=>r.map(v=>v==null?'':v instanceof Date?csvCell(v):String(v)).join('\t')).join('\n')).join('\n\n')+'\n')];
   if(to==='json'){const o=many?Object.fromEntries(sheets.map(s=>[s.name,toObjects(s.rows)])):toObjects(sheets[0].rows);return[textOut(b+'.json',JSON.stringify(o),'application/json')]}
   if(to==='parquet'){const outs=[];for(const s of sheets)outs.push({name:nm(s)+'.parquet',blob:await toParquet(s.rows)});return outs}
 }
+
+/* ---- ver y filtrar tablas ---- */
+const TAB=['sheet','parquet','json'];
+async function loadSheets(d){if(!d.sheets)d.sheets=await sheetsOf(d);return d.sheets}
+const OPS=[['has','contiene'],['nothas','no contiene'],['eq','es igual a'],['ne','no es igual a'],['gt','es mayor que'],['lt','es menor que'],['empty','está vacía'],['full','no está vacía']];
+const low=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).toLowerCase();
+function asNum(v){if(typeof v==='number')return v;if(v instanceof Date)return v.getTime();if(v==null)return NaN;const s=String(v).trim();
+  let m=s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);if(m)return Date.UTC(+m[3],m[2]-1,+m[1]);
+  m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return Date.UTC(+m[1],m[2]-1,+m[3]);
+  const t=s.replace(/\.(?=\d{3}(\D|$))/g,'').replace(',','.');return /^-?\d+(\.\d+)?$/.test(t)?+t:NaN}
+function test(row,c){const v=row[c.col],s=low(v),q=String(c.val||'').toLowerCase().trim();
+  switch(c.op){case'has':return!q||s.includes(q);case'nothas':return!q||!s.includes(q);
+    case'eq':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)?a===b:s.trim()===q)}
+    case'ne':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)?a!==b:s.trim()!==q)}
+    case'gt':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)&&a>b)}
+    case'lt':{const a=asNum(v),b=asNum(q);return!q||(!isNaN(a)&&!isNaN(b)&&a<b)}
+    case'empty':return s.trim()==='';case'full':return s.trim()!==''}return true}
+function applyF(rows,f){
+  if(!f||!rows.length)return rows;const w=rows[0].length;
+  const cols=f.cols?f.cols.filter(c=>c<w):[...Array(w).keys()],q=(f.q||'').toLowerCase().trim(),conds=(f.conds||[]).filter(c=>c.col<w);
+  const out=[cols.map(c=>rows[0][c])];
+  for(let i=1;i<rows.length;i++){const r=rows[i];
+    if(q&&!r.some(v=>low(v).includes(q)))continue;
+    if(conds.length&&!conds.every(c=>test(r,c)))continue;
+    out.push(cols.map(c=>r[c]))}
+  return out;
+}
+const isOn=f=>f&&((f.q&&f.q.trim())||(f.conds&&f.conds.some(c=>c.val||c.op==='empty'||c.op==='full'))||(f.cols&&f.cols.length));
+let fv=null; // {d, sheet, f}
+const fvS=()=>fv.d.sheets[fv.sheet];
+async function openFv(d){
+  d.step='Abriendo los datos';d.status='work';drender();
+  try{await loadSheets(d)}catch(e){d.status='err';d.err=friendly(e);d.step='';drender();return}
+  d.status=d.outs?'done':'pend';d.step='';drender();
+  if(!d.sheets.length){toast('Este archivo no tiene datos.');return}
+  d.filters=d.filters||{};fv={d,sheet:0};
+  $('fvname').textContent=d.file.name;
+  $('fvsheetw').hidden=d.sheets.length<2;$('fvsheet').innerHTML=d.sheets.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('');
+  loadSheetUi();$('fv').hidden=false;document.body.style.overflow='hidden';
+}
+function curF(){const k=fvS().name;return fv.d.filters[k]||(fv.d.filters[k]={q:'',conds:[],cols:null})}
+function loadSheetUi(){const f=curF(),h=headers(fvS().rows[0]||[]);
+  $('fvq').value=f.q||'';
+  $('fvcols').innerHTML=h.map((n,i)=>`<label class="chip"><input type="checkbox" data-col="${i}" ${!f.cols||f.cols.includes(i)?'checked':''}> ${esc(n)}</label>`).join('');
+  drawConds();fvUpdate()}
+function drawConds(){const f=curF(),h=headers(fvS().rows[0]||[]),rows=fvS().rows;
+  $('fvconds').innerHTML=f.conds.map((c,k)=>{const dl='dl'+k,vals=[...new Set(rows.slice(1,20001).map(r=>r[c.col]).filter(v=>v!=null&&v!=='').map(v=>v instanceof Date?csvCell(v):String(v)))].slice(0,200);
+    return`<div class="cond" data-k="${k}"><select data-f="col" aria-label="Columna">${h.map((n,i)=>`<option value="${i}" ${i===c.col?'selected':''}>${esc(n)}</option>`).join('')}</select>
+    <select data-f="op" aria-label="Condición">${OPS.map(([v,t])=>`<option value="${v}" ${v===c.op?'selected':''}>${t}</option>`).join('')}</select>
+    <input data-f="val" list="${dl}" value="${esc(c.val||'')}" placeholder="valor" aria-label="Valor" ${c.op==='empty'||c.op==='full'?'hidden':''}><datalist id="${dl}">${vals.map(v=>`<option value="${esc(v)}">`).join('')}</datalist>
+    <button class="x" data-del="${k}" aria-label="Quitar condición" style="position:static">✕</button></div>`}).join('')||'<p class="note">Sin condiciones: se quedan todas las filas.</p>'}
+let fvT=null;
+function fvUpdate(){clearTimeout(fvT);fvT=setTimeout(()=>{
+  const rows=fvS().rows,f=curF(),out=applyF(rows,f),total=rows.length-1,n=out.length-1,ncol=out[0]?out[0].length:0;
+  $('fvcount').textContent=`${n.toLocaleString('es-ES')} de ${total.toLocaleString('es-ES')} filas · ${ncol} de ${(rows[0]||[]).length} columnas`+(n>50?' · se ven las 50 primeras':'');
+  const cell=v=>esc(v==null?'':v instanceof Date?csvCell(v):String(v));
+  $('fvtable').innerHTML=ncol?`<thead><tr>${out[0].map(v=>`<th>${cell(v)}</th>`).join('')}</tr></thead><tbody>${out.slice(1,51).map(r=>`<tr>${r.map(v=>`<td>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody>`:'<tbody><tr><td>Elige al menos una columna.</td></tr></tbody>';
+},200)}
+$('fvsheet').addEventListener('change',e=>{fv.sheet=+e.target.value;loadSheetUi()});
+$('fvq').addEventListener('input',e=>{curF().q=e.target.value;fvUpdate()});
+$('fvadd').addEventListener('click',()=>{curF().conds.push({col:0,op:'has',val:''});drawConds();fvUpdate()});
+$('fvconds').addEventListener('input',e=>{const el=e.target,box=el.closest('.cond');if(!box)return;const c=curF().conds[+box.dataset.k];
+  if(el.dataset.f==='val'){c.val=el.value;fvUpdate()}});
+$('fvconds').addEventListener('change',e=>{const el=e.target,box=el.closest('.cond');if(!box)return;const c=curF().conds[+box.dataset.k];
+  if(el.dataset.f==='col'){c.col=+el.value;c.val='';drawConds()}if(el.dataset.f==='op'){c.op=el.value;drawConds()}fvUpdate()});
+$('fvconds').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b){curF().conds.splice(+b.dataset.del,1);drawConds();fvUpdate()}});
+$('fvcols').addEventListener('change',()=>{const ch=[...$('fvcols').querySelectorAll('input')];const on=ch.filter(x=>x.checked).map(x=>+x.dataset.col);curF().cols=on.length===ch.length?null:on;fvUpdate()});
+$('fvall').addEventListener('click',()=>{curF().cols=null;$('fvcols').querySelectorAll('input').forEach(x=>x.checked=true);fvUpdate()});
+$('fvnone').addEventListener('click',()=>{curF().cols=[];$('fvcols').querySelectorAll('input').forEach(x=>x.checked=false);fvUpdate()});
+$('fvreset').addEventListener('click',()=>{fv.d.filters[fvS().name]={q:'',conds:[],cols:null};loadSheetUi()});
+function closeFv(){$('fv').hidden=true;document.body.style.overflow='';const d=fv.d;fv=null;d.outs=null;d.err='';if(d.status!=='work')d.status='pend';drender()}
+$('fvok').addEventListener('click',closeFv);$('fvx').addEventListener('click',closeFv);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fv)closeFv()});
+function fsummary(d){if(!d.filters)return'';const parts=[];for(const s of d.sheets||[]){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas, '+(out[0]||[]).length+' columnas')}return parts.length?'Filtro aplicado · '+parts.join(' · '):''}
 
 /* ---- lista ---- */
 let docs=[],dseq=0,dbusy=false,target='md';
@@ -272,12 +347,13 @@ const dd=$('ddrop');['dragenter','dragover'].forEach(t=>dd.addEventListener(t,e=
 ['dragleave','drop'].forEach(t=>dd.addEventListener(t,e=>{e.preventDefault();dd.classList.remove('over')}));dd.addEventListener('drop',e=>dadd([...e.dataTransfer.files]));
 const ICON={image:'OCR',pdf:'PDF',docx:'DOC',sheet:'XLS',parquet:'PQ',json:'{ }',html:'WEB',text:'TXT'};
 function dcard(d){
-  let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';
+  let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';const fs=TAB.includes(d.kind)?fsummary(d):'';if(fs)meta+=`<br><span style="color:var(--acc2)">${esc(fs)}</span>`;
   if(!CAN[d.kind].includes(target))meta+=`<br><span class="bad">No se puede pasar a ${target.toUpperCase()}. Elige ${CAN[d.kind].map(x=>x.toUpperCase()).join(', ')}.</span>`;
   if(d.status==='work'){meta+=' · '+(d.step?d.step+(d.pct?' '+Math.round(d.pct*100)+'%':'')+'…':'Convirtiendo…');bar=`<div class="bar"><i style="width:${d.pct?Math.round(d.pct*100):15}%"></i></div>`}
   if(d.status==='err')meta+=errHtml(d.err);
   if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
+  if(TAB.includes(d.kind)&&!dbusy)acts=`<div class="acts"><button class="btn ghost sm" data-dfv="${d.id}">Ver y filtrar</button></div>`+acts;
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
     <div><div class="nm">${esc((d.file._rel?d.file._rel+'/':'')+d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
 }
@@ -290,6 +366,7 @@ const pick=v=>{const[a,b]=v.split(':');const d=docs.find(x=>x.id==a);return d&&d
 $('dlist').addEventListener('click',async e=>{
   const t=e.target.closest('button');if(!t)return;const ds=t.dataset;
   if(ds.ddel){docs=docs.filter(d=>d.id!=ds.ddel);drender();return}
+  if(ds.dfv){const d=docs.find(x=>x.id==ds.dfv);if(d)openFv(d);return}
   const o=pick(ds.dsh||ds.ddl||ds.dcp||'');if(!o)return;
   if(ds.ddl){const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Guardado en la carpeta Descargas.')}
   if(ds.dcp){try{await navigator.clipboard.writeText(o.text);toast('Copiado. Pégalo en el chat de Claude.')}catch(x){toast('No se pudo copiar. Usa «Compartir» o «Descargar».')}}

@@ -33,3 +33,21 @@
     </div>
   </details>
 </section>
+<div class="ov" id="fv" hidden role="dialog" aria-modal="true" aria-labelledby="fvt">
+  <div class="ovin">
+    <div class="ovh"><h2 id="fvt" style="margin:0">Ver y filtrar</h2><button class="x" id="fvx" aria-label="Cerrar" style="position:static">✕</button></div>
+    <p class="note" id="fvname"></p>
+    <label class="fl" id="fvsheetw" hidden>Hoja <select id="fvsheet"></select></label>
+    <label class="fl">Buscar en todo<input id="fvq" type="search" placeholder="Escribe una palabra o número…"></label>
+    <h3>Filas que quieres</h3>
+    <div id="fvconds"></div>
+    <button class="btn ghost sm" id="fvadd">＋ Añadir condición</button>
+    <h3>Columnas que quieres</h3>
+    <div class="acts" style="margin:0 0 8px"><button class="btn ghost sm" id="fvall">Todas</button><button class="btn ghost sm" id="fvnone">Ninguna</button></div>
+    <div class="chips" id="fvcols"></div>
+    <h3>Vista previa</h3>
+    <p class="note" id="fvcount"></p>
+    <div class="scroll prev"><table id="fvtable"></table></div>
+    <div class="ovf"><button class="btn ghost sm" id="fvreset">Quitar filtros</button><button class="btn" id="fvok">Aplicar</button></div>
+  </div>
+</div>
