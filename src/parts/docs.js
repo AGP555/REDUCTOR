@@ -53,7 +53,7 @@ const csvCell=v=>{if(v==null)return'';v=v instanceof Date?v.toISOString().slice(
 const toCsv=rows=>rows.map(r=>r.map(csvCell).join(',')).join('\n')+'\n';
 const mdCell=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).replace(/\|/g,'\\|').replace(/\r?\n/g,' ');
 function toMdTable(rows){
-  if(!rows.length)return'';const w=Math.max(...rows.map(r=>r.length));const pad=r=>{const o=r.slice();while(o.length<w)o.push('');return o};
+  if(!rows.length)return'';const w=rows.reduce((m,r)=>Math.max(m,r.length),0);const pad=r=>{const o=r.slice();while(o.length<w)o.push('');return o};
   const [h,...b]=rows.map(pad);return['| '+h.map(mdCell).join(' | ')+' |','|'+h.map(()=>'---').join('|')+'|',...b.map(r=>'| '+r.map(mdCell).join(' | ')+' |')].join('\n')+'\n';
 }
 function trimRows(rows){
@@ -174,6 +174,43 @@ async function ocr(d,to){
 }
 function dpaint(){const n=performance.now();if(n-(dpaint.t||0)<400)return;dpaint.t=n;drender()}
 
+/* ---- CSV propio (rápido, detecta separador y codificación) ---- */
+async function readText(f){
+  const buf=new Uint8Array(await f.arrayBuffer());let t;
+  try{t=new TextDecoder('utf-8',{fatal:true}).decode(buf)}catch(e){t=new TextDecoder('windows-1252').decode(buf)}
+  return t.charCodeAt(0)===0xFEFF?t.slice(1):t;
+}
+function sniff(text){
+  const sample=text.slice(0,20000).split(/\r?\n/).filter(Boolean).slice(0,30);let best=',',score=-1;
+  for(const d of [';',',','\t','|']){const c=sample.map(l=>l.split(d).length-1);if(!c[0])continue;const same=c.filter(x=>x===c[0]).length;const sc=same*100+c[0];if(sc>score){score=sc;best=d}}
+  return best;
+}
+function parseCsv(text,d){
+  const rows=[];let row=[],cell='',q=false,i=0;const n=text.length,dc=d.charCodeAt(0);
+  while(i<n){const c=text.charCodeAt(i);
+    if(q){if(c===34){if(text.charCodeAt(i+1)===34){cell+='"';i+=2;continue}q=false;i++;continue}
+      const j=text.indexOf('"',i);if(j<0){cell+=text.slice(i);i=n;break}cell+=text.slice(i,j);i=j;continue}
+    if(c===34&&cell===''){q=true;i++;continue}
+    if(c===dc){row.push(cell);cell='';i++;continue}
+    if(c===10||c===13){row.push(cell);cell='';rows.push(row);row=[];if(c===13&&text.charCodeAt(i+1)===10)i++;i++;continue}
+    let j=i+1;while(j<n){const k=text.charCodeAt(j);if(k===dc||k===10||k===13||k===34)break;j++}cell+=text.slice(i,j);i=j}
+  if(cell!==''||row.length){row.push(cell);rows.push(row)}
+  return rows;
+}
+function typeCols(rows,d){
+  if(rows.length<2)return rows;const w=Math.max(...rows.slice(0,1000).map(r=>r.length));
+  const es=d===';';
+  const num=v=>{v=v.trim();if(!v)return null;
+    if(es){if(/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(v))v=v.replace(/\./g,'');if(/^-?\d+(,\d+)?$/.test(v))return+v.replace(',','.')}
+    if(/^-?\d+(\.\d+)?$/.test(v))return+v;return NaN};
+  for(let c=0;c<w;c++){let ok=true,any=false;
+    for(let r=1;r<rows.length;r++){const v=rows[r][c];if(v==null||v==='')continue;
+      if(/^-?0\d/.test(v.trim())){ok=false;break}const x=num(v);if(x===null)continue;if(Number.isNaN(x)||!Number.isFinite(x)){ok=false;break}any=true}
+    if(ok&&any)for(let r=1;r<rows.length;r++){const v=rows[r][c];rows[r][c]=v==null||v===''?null:num(v)}
+    else for(let r=1;r<rows.length;r++)if(rows[r][c]==='')rows[r][c]=null}
+  return rows;
+}
+
 /* ---- conversiones ---- */
 async function sheetsOf(it){
   const f=it.file,n=f.name.toLowerCase();
@@ -183,8 +220,9 @@ async function sheetsOf(it){
     if(j.every(Array.isArray))return[{name:base(f.name),rows:j}];
     const h=[...new Set(j.flatMap(o=>o&&typeof o==='object'?Object.keys(o):['valor']))];
     return[{name:base(f.name),rows:[h,...j.map(o=>h.map(k=>{const v=o&&typeof o==='object'?o[k]:o;return v!=null&&typeof v==='object'?JSON.stringify(v):v??null}))]}]}
+  if(/\.(csv|tsv)$/.test(n)||f.type==='text/csv'){const text=await readText(f),d=/\.tsv$/.test(n)?'\t':sniff(text);return[{name:base(f.name),rows:typeCols(trimRows(parseCsv(text,d)),d)}]}
   const X=await getXlsx();
-  const wb=/\.(csv|tsv)$/.test(n)?X.read(await f.text(),{type:'string',cellDates:true,FS:/\.tsv$/.test(n)?'\t':undefined}):X.read(new Uint8Array(await f.arrayBuffer()),{type:'array',cellDates:true});
+  const wb=X.read(new Uint8Array(await f.arrayBuffer()),{type:'array',cellDates:true,dense:true});
   return wb.SheetNames.map(s=>({name:s,rows:trimRows(X.utils.sheet_to_json(wb.Sheets[s],{header:1,raw:true,defval:null,blankrows:false}))})).filter(s=>s.rows.length);
 }
 async function convert(it,to){
@@ -262,7 +300,7 @@ async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
   for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
-    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.message||'No se pudo convertir'}
+    try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.name==='RangeError'?'El archivo es demasiado grande para la memoria de este dispositivo. Prueba en el ordenador o con CSV.':(e&&e.message||'No se pudo convertir')}
     drender()}
   if(ocrW){try{await ocrW.terminate()}catch(e){}ocrW=null}
   dbusy=false;drender();
