@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import hashes
 code=sys.argv[1]; root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out=os.path.join(root,'docs'); os.makedirs(out,exist_ok=True)
 app=open(os.path.join(root,'src','app.html'),encoding='utf-8').read()
-for k,f in (('<!--DOCS_HTML-->','docs.html'),('<!--DOCS_JS-->','docs.js')):
+for k,f in (('<!--DOCS_HTML-->','docs.html'),('<!--DOCS_JS-->','docs.js'),('<!--FOLDER_JS-->','folder.js')):
     assert k in app; app=app.replace(k,open(os.path.join(root,'src','parts',f),encoding='utf-8').read())
 app=app.encode()
 salt=os.urandom(16); iv=os.urandom(12); ITER=600000

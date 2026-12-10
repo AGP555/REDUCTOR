@@ -181,7 +181,7 @@ let docs=[],dseq=0,dbusy=false,target='md';
 try{const t=localStorage.getItem('reductor-docfmt');if(CAN.sheet.concat('md').includes(t))target=t}catch(e){}
 function setFmt(f){target=f;for(const b of $('dfmt').children)b.setAttribute('aria-pressed',b.dataset.f===f);$('dhint').textContent=HINT[f];try{localStorage.setItem('reductor-docfmt',f)}catch(e){}for(const d of docs)if(!dbusy){d.outs=null;d.err='';d.status='pend'}drender()}
 $('dfmt').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!dbusy)setFmt(b.dataset.f)});
-function dadd(files){for(const f of files){const kind=kindOf(f);
+function dadd(files){for(const f of files){if(!f)continue;const kind=kindOf(f);
   if(kind==='doc'){toast('«'+f.name+'» es un Word antiguo (.doc). Guárdalo como .docx y vuelve a probar.');continue}
   if(!kind){toast('«'+f.name+'» no es un tipo de documento que sepa convertir.');continue}
   docs.push({id:++dseq,file:f,kind,status:'pend'})}drender()}
@@ -197,7 +197,7 @@ function dcard(d){
   if(d.outs){meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
-    <div><div class="nm">${esc(d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
+    <div><div class="nm">${esc((d.file._rel?d.file._rel+'/':'')+d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
 }
 function drender(){
   $('dlist').innerHTML=docs.length?docs.map(dcard).join(''):'<div class="empty">Aún no has elegido ningún documento.</div>';
@@ -215,14 +215,17 @@ $('dlist').addEventListener('click',async e=>{
     if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(x){}}else toast('Este navegador no deja compartir este archivo. Usa «Descargar».')}
 });
 $('dclear').addEventListener('click',()=>{docs=[];drender()});
-$('dgo').addEventListener('click',async()=>{
+async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
   for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
     try{d.outs=await convert(d,target);d.status='done'}catch(e){d.status='err';d.err=e&&e.message||'No se pudo convertir'}
     drender()}
   dbusy=false;drender();
-});
+}
+$('dgo').addEventListener('click',()=>runDocs());
+window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet'})[target],
+  outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&CAN[d.kind].includes(target)).length};
 setFmt(target);
 }
 </script>
