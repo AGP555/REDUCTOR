@@ -7,12 +7,14 @@ const kv=v=>{const s=nrm(v);return /^\d+$/.test(s)?s.replace(/^0+(?=\d)/,''):s};
 const kOf=(r,ix)=>ix.map(i=>kv(r[i])).join('\u0001');
 const show1=v=>v==null?'':v instanceof Date?csvCell(v):String(v);
 let cx=null,cxRes=null,cxT=null;
-async function cxTables(){const out=[];
+async function cxTables(){const out=[],skip=[];
   for(const d of docs){if(!TAB.includes(d.kind)||d.status==='err')continue;
     try{await loadSheets(d)}catch(e){d.status='err';d.err=friendly(e);continue}
+    if(d.partial){skip.push(d.file.name);continue}
     if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
     for(const sh of d.sheets){const rows=applyF(sh.rows,d.filters&&d.filters[sh.name]);if(!rows.length||!rows[0].length)continue;
       out.push({label:base(d.file.name)+(d.sheets.length>1?' · '+sh.name:''),file:d.file.name,rows,h:headers(rows[0])})}}
+  if(skip.length)toast('Demasiado grande para cruzar: '+skip.join(', ')+'. Fíltralo antes en Gestión (sale un CSV más pequeño) y cruza ese resultado.');
   return out}
 const KEYW=/(^id$|^id[ _]|[ _]id$|cod|c[oó]digo|nif|dni|cif|paciente|cliente|clave|ref|n[uú]mero|^n[ºo°]|expediente|historia|episodio|factura|liquidaci|lote|albar)/i;
 function guessKey(ha,hb){const nb=hb.map(nrm);let best=null;

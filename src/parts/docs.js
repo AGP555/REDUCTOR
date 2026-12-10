@@ -228,6 +228,7 @@ async function sheetsOf(it){
     if(j.every(Array.isArray))return[{name:base(f.name),rows:j}];
     const h=[...new Set(j.flatMap(o=>o&&typeof o==='object'?Object.keys(o):['valor']))];
     return[{name:base(f.name),rows:[h,...j.map(o=>h.map(k=>{const v=o&&typeof o==='object'?o[k]:o;return v!=null&&typeof v==='object'?JSON.stringify(v):v??null}))]}]}
+  if((/\.(csv|tsv)$/.test(n)||f.type==='text/csv')&&f.size>150*1048576){const p=await bigPreview(f);it.partial=p.rows.length-1;return[{name:base(f.name),rows:p.rows}]}
   if(/\.(csv|tsv)$/.test(n)||f.type==='text/csv'){const text=await readText(f),d=/\.tsv$/.test(n)?'\t':sniff(text);return[{name:base(f.name),rows:typeCols(trimRows(parseCsv(text,d)),d)}]}
   const X=await getXlsx(),bytes=new Uint8Array(await f.arrayBuffer());
   if(/\.(xlsx|xlsm|xlsb|ods|numbers)$/.test(n)&&!(bytes[0]===0x50&&bytes[1]===0x4B))throw Object.assign(new Error('notzip'),{que:'Esta hoja de cálculo está dañada o no es un Excel de verdad.',hacer:'Ábrela en Excel, guárdala de nuevo como .xlsx y vuelve a probar.'});
@@ -387,7 +388,7 @@ async function openFv(d){
   if(!d.sheets.length){drender();toast('Este archivo no tiene datos.');return}
   if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
   d.filters=d.filters||{};drender();fv={d,sheet:0};
-  $('fvname').textContent=d.file.name+(d.tpl?' · plantilla «'+d.tpl+'»':'');
+  $('fvname').textContent=d.file.name+(d.tpl?' · plantilla «'+d.tpl+'»':'')+(d.partial?' · Archivo muy grande: ves las primeras '+d.partial.toLocaleString('es-ES')+' filas. Los filtros se aplicarán al archivo entero al convertir.':'');
   $('fvsheetw').hidden=d.sheets.length<2;$('fvsheet').innerHTML=d.sheets.map((s,i)=>`<option value="${i}">${esc(s.name)}</option>`).join('');
   $('fvtname').value=d.tpl||'';$('fvtfmt').value=d.fmt||'';
   loadSheetUi();$('fv').hidden=false;document.body.style.overflow='hidden';
@@ -466,7 +467,7 @@ $('fvtsave').addEventListener('click',()=>{
 function closeFv(){$('fv').hidden=true;document.body.style.overflow='';const d=fv.d;fv=null;d.outs=null;d.err='';if(d.status!=='work')d.status='pend';if(d.isAll)allClosed(d);drender()}
 $('fvok').addEventListener('click',closeFv);$('fvx').addEventListener('click',closeFv);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fv)closeFv()});
-function fsummary(d){if(!d.filters||!d.sheets)return d.tpl?'Plantilla «'+d.tpl+'»':'';const parts=[];for(const s of d.sheets){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas, '+(out[0]||[]).length+' columnas')}
+function fsummary(d){if(!d.filters||!d.sheets)return d.tpl?'Plantilla «'+d.tpl+'»':'';const parts=[];for(const s of d.sheets){const f=d.filters[s.name];if(!isOn(f))continue;const out=applyF(s.rows,f);parts.push(((d.sheets.length>1)?s.name+': ':'')+(out.length-1).toLocaleString('es-ES')+' filas'+(d.partial?' en la vista previa':'')+', '+(out[0]||[]).length+' columnas')}
   return(d.tpl?'Plantilla «'+d.tpl+'»'+(d.fmt?' → '+d.fmt.toUpperCase():'')+' · ':'')+(parts.length?'Filtro: '+parts.join(' · '):'')}
 /* lista de plantillas */
 function drawTpls(){const l=tpls();$('tplcount').textContent=l.length?'('+l.length+')':'';
@@ -499,8 +500,8 @@ function dcard(d){
   if(d.status==='work'){meta+=' · '+(d.step?d.step+(d.pct?' '+Math.round(d.pct*100)+'%':'')+'…':'Convirtiendo…');bar=`<div class="bar"><i style="width:${d.pct?Math.round(d.pct*100):15}%"></i></div>`}
   if(d.note)meta+=`<br><span class="gain">${esc(d.note)}</span>`;
   if(d.status==='err')meta+=errHtml(d.err);
-  if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
-    acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
+  if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>!o.blob?`<span class="gain">${esc(o.name)}</span> · guardado en «${esc(o.saved)}»`:`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
+    acts='<div class="acts">'+d.outs.map((o,i)=>{if(!o.blob)return'';const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
   if(TAB.includes(d.kind)&&!dbusy)acts=`<div class="acts"><button class="btn ghost sm" data-dfv="${d.id}">Ver y filtrar</button></div>`+acts;
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
     <div><div class="nm">${esc((d.file._rel?d.file._rel+'/':'')+d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
@@ -523,8 +524,11 @@ const onList=async e=>{
     if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(x){}}else toast('Este navegador no deja compartir este archivo. Usa «Descargar».')}
 };$('dlist').addEventListener('click',onList);$('clist').addEventListener('click',onList);
 $('dclear').addEventListener('click',()=>{docs=[];drender()});
-async function runDocs(){
-  if(dbusy)return;dbusy=true;drender();
+async function runDocs(o){
+  if(dbusy)return;const bs=bigSet();
+  if(bs&&!(o&&o.big)){if(window.__folderRun){const dir=window.__bigDir?await window.__bigDir():null;return runDocs({big:true,dir})}bigAsk(bs);return}
+  dbusy=true;drender();
+  if(bs){$('bigbox').hidden=true;try{await runBig(bs.list,o.dir)}catch(e){toast(errText(e))}}
   if(merge){const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err');if(tab.length>1&&tab.some(d=>!d.outs&&d.status!=='merged')){for(const d of tab){d.outs=null;d.note=''}await runMerge(tab)}}
   for(const d of docs){if(d.outs||d.status==='err'||d.status==='merged'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
@@ -536,13 +540,14 @@ async function runDocs(){
 }
 $('dgo').addEventListener('click',()=>runDocs());
 window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet',xlsx:'Excel'})[target],
-  outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length};
+  outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.filter(o=>o.blob).map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),savedN:()=>docs.reduce((s,d)=>s+(d.outs||[]).filter(o=>!o.blob).length,0),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length};
 $('dmerge').addEventListener('change',e=>setMerge(e.target.checked));
 $('dfvall').addEventListener('click',openAll);
 $('dfvallclr').addEventListener('click',()=>{mergeView=null;allSummary();for(const x of docs)if(TAB.includes(x.kind)){x.outs=null;x.note='';if(x.status!=='err')x.status='pend'}drender()});
 allSummary();
 $('dsrc').addEventListener('change',e=>{addSrc=e.target.checked;try{localStorage.setItem('reductor-origen',addSrc?'1':'0')}catch(x){}setMerge(merge)});
 $('dsrc').checked=addSrc;window.__docs.setMerge=setMerge;
+/*BIG_JS*/
 /*CROSS_JS*/
 setFmt(target);setMerge(merge);
 }

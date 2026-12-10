@@ -50,19 +50,21 @@ async function writeAll(list){
 let lastList=[];
 $('frun').addEventListener('click',async()=>{
   const btn=$('frun');btn.disabled=true;btn.textContent='Procesando…';window.__folderRun=true;
+  window.__bigDir=dirH?async()=>{if((await dirH.queryPermission({mode:'readwrite'}))!=='granted'&&(await dirH.requestPermission({mode:'readwrite'}))!=='granted')return null;return dirH.getDirectoryHandle('reducidas',{create:true})}:null;
   st('Procesando… Puedes ver el avance de cada archivo en las pestañas «Fotos y vídeos» y «Documentos».');
   try{
     const pm=window.__media.run();await pm;await window.__docs.run();
     lastList=[...window.__media.outs(),...window.__docs.outs()];
+    const sv=window.__docs.savedN();if(!lastList.length&&sv){st('Listo: '+sv+' archivo'+(sv>1?'s':'')+' grande'+(sv>1?'s':'')+' guardado'+(sv>1?'s':'')+' directamente en «'+fname+'\\reducidas».');return}
     if(!lastList.length){st('No salió ningún archivo. Mira en cada pestaña qué ha fallado.');return}
     if(dirH){try{const n=await writeAll(lastList);st('Listo: '+n+' archivo'+(n>1?'s':'')+' guardado'+(n>1?'s':'')+' en «'+fname+'\\reducidas».');toast('Guardado en la carpeta «reducidas».');$('fsave').hidden=true;return}
       catch(e){st('No pude guardar en la carpeta. '+errText(e)+' También puedes usar «Descargar todo».')}}
     else st('Listo: '+lastList.length+' archivo'+(lastList.length>1?'s':'')+'. Pulsa «Descargar todo» para guardarlos en Descargas.');
     $('fsave').hidden=false;
-  }finally{btn.disabled=false;btn.textContent='Procesar todo';window.__folderRun=false}
+  }finally{btn.disabled=false;btn.textContent='Procesar todo';window.__folderRun=false;window.__bigDir=null}
 });
 $('fsave').addEventListener('click',async()=>{
-  for(const o of lastList){const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=(o.rel?o.rel.replace(/\//g,'_')+'_':'')+o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000);await new Promise(r=>setTimeout(r,500))}
+  for(const o of lastList){if(!o.blob)continue;const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=(o.rel?o.rel.replace(/\//g,'_')+'_':'')+o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),8000);await new Promise(r=>setTimeout(r,500))}
   toast('Descargados en la carpeta Descargas.');
 });
 }
