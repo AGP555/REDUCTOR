@@ -44,13 +44,21 @@ function kindOf(f){
   return null;
 }
 const LABEL={image:'Foto con texto',pdf:'PDF',docx:'Word',sheet:'Hoja de cálculo',parquet:'Parquet',json:'JSON',html:'Página web',text:'Texto'};
-const CAN={image:['md','txt','json'],pdf:['md','txt','csv','json'],docx:['md','txt','csv'],sheet:['csv','md','json','parquet','txt'],parquet:['csv','md','json','txt'],json:['csv','md','parquet','txt','json'],html:['md','txt','csv'],text:['md','txt']};
-const HINT={md:'Markdown: ideal para PDF, Word y fotos con texto (tickets, apuntes, documentos). Las hojas de cálculo salen como tablas.',csv:'CSV: ideal para Excel y tablas. En PDF intenta reconstruir las tablas (funciona con tablas sencillas).',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.'};
+const CAN={image:['md','txt','json'],pdf:['md','txt','csv','json','xlsx'],docx:['md','txt','csv','xlsx'],sheet:['csv','xlsx','md','json','parquet','txt'],parquet:['csv','xlsx','md','json','txt'],json:['csv','xlsx','md','parquet','txt','json'],html:['md','txt','csv','xlsx'],text:['md','txt']};
+const HINT={md:'Markdown: ideal para PDF, Word y fotos con texto (tickets, apuntes, documentos). Las hojas de cálculo salen como tablas.',csv:'CSV: tablas en el formato más ligero. Se abre bien en Excel en español (columnas separadas por punto y coma). En PDF intenta reconstruir las tablas sencillas.',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.',xlsx:'Excel: un .xlsx con cada hoja y cada columna en su sitio, para abrirlo y revisarlo.'};
 
 /* ---- utilidades de texto y tablas ---- */
 const tidy=s=>s.replace(/\r\n?/g,'\n').replace(/[ \t ]+\n/g,'\n').replace(/[ \t]{2,}/g,' ').replace(/\n{3,}/g,'\n\n').trim()+'\n';
 const csvCell=v=>{if(v==null)return'';v=v instanceof Date?v.toISOString().slice(0,v.getUTCHours()||v.getUTCMinutes()?16:10):String(v);return /[",\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
-const toCsv=rows=>rows.map(r=>r.map(csvCell).join(',')).join('\n')+'\n';
+/* CSV pensado para Excel en español: separador ;, coma decimal y BOM (lo añade csvOut) */
+const xlCell=v=>{if(v==null)return'';if(typeof v==='number')v=String(v).replace('.',',');else v=v instanceof Date?csvCell(v):String(v);return /[";\n\r]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+const toCsv=rows=>rows.map(r=>r.map(xlCell).join(';')).join('\r\n')+'\r\n';
+const csvOut=(name,text)=>({name,blob:new Blob(['﻿'+text],{type:'text/csv;charset=utf-8'}),text});
+async function toXlsx(sheets){const X=await getXlsx(),wb=X.utils.book_new(),used=new Set();
+  for(const s of sheets){let n=String(s.name||'Hoja').replace(/[\\\/?*\[\]:]/g,' ').slice(0,31).trim()||'Hoja',k=2;while(used.has(n.toLowerCase()))n=n.slice(0,28)+' '+(k++);used.add(n.toLowerCase());
+    const dt=/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/,rows=s.rows.map((r,i)=>i?r.map(v=>{const m=typeof v==='string'&&v.match(dt);return m&&+m[2]<=12&&+m[1]<=31?new Date(+m[3],m[2]-1,+m[1]):v}):r);
+    const ws=X.utils.aoa_to_sheet(rows,{cellDates:true,dateNF:'dd/mm/yyyy'});X.utils.book_append_sheet(wb,ws,n)}
+  return new Blob([X.write(wb,{type:'array',bookType:'xlsx',compression:true})],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})}
 const mdCell=v=>v==null?'':(v instanceof Date?csvCell(v):String(v)).replace(/\|/g,'\\|').replace(/\r?\n/g,' ');
 function toMdTable(rows){
   if(!rows.length)return'';const w=rows.reduce((m,r)=>Math.max(m,r.length),0);const pad=r=>{const o=r.slice();while(o.length<w)o.push('');return o};
@@ -234,12 +242,15 @@ async function convert(it,to){
     if(to==='md')return[textOut(b+'.md',pdfMd(pages,false),'text/markdown')];
     if(to==='txt')return[textOut(b+'.txt',pdfMd(pages,true))];
     if(to==='json')return[textOut(b+'.json',JSON.stringify(pages.map((p,i)=>({pagina:i+1,texto:pdfMd([p],true).trim()}))),'application/json')];
-    if(to==='csv')return[textOut(b+'.csv',toCsv(pdfRows(pages)),'text/csv')]}
+    if(to==='csv')return[csvOut(b+'.csv',toCsv(pdfRows(pages)))];
+    if(to==='xlsx')return[{name:b+'.xlsx',blob:await toXlsx([{name:'Tabla',rows:pdfRows(pages)}])}]}
   if(k==='docx'||k==='html'){
     let html;if(k==='docx'){await script('lib/mammoth.js');html=(await mammoth.convertToHtml({arrayBuffer:await f.arrayBuffer()})).value}else html=await f.text();
     const dom=new DOMParser().parseFromString(html,'text/html');
-    if(to==='csv'){const ts=[...dom.querySelectorAll('table')];if(!ts.length)throw new Error('Este documento no tiene tablas para pasar a CSV.');
-      return ts.map((t,i)=>textOut(b+(ts.length>1?'_tabla'+(i+1):'')+'.csv',toCsv([...t.rows].map(r=>[...r.cells].map(c=>c.textContent.trim()))),'text/csv'))}
+    if(to==='csv'||to==='xlsx'){const ts=[...dom.querySelectorAll('table')];if(!ts.length)throw new Error('Este documento no tiene tablas para pasar a '+(to==='csv'?'CSV':'Excel')+'.');
+      const tr=ts.map(t=>[...t.rows].map(r=>[...r.cells].map(c=>c.textContent.trim())));
+      if(to==='xlsx')return[{name:b+'.xlsx',blob:await toXlsx(tr.map((rows,i)=>({name:'Tabla '+(i+1),rows})))}];
+      return tr.map((rows,i)=>csvOut(b+(ts.length>1?'_tabla'+(i+1):'')+'.csv',toCsv(rows)))}
     if(to==='txt'){let t;if(k==='docx')t=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value;
       else{dom.querySelectorAll('script,style').forEach(e=>e.remove());dom.querySelectorAll('td,th').forEach(e=>e.append('\t'));dom.querySelectorAll('p,div,li,h1,h2,h3,h4,h5,h6,tr,br,section,article,header,footer,blockquote,pre').forEach(e=>e.append('\n'));t=dom.body.textContent||''}
       return[textOut(b+'.txt',tidy(t))]}
@@ -253,7 +264,8 @@ async function convert(it,to){
   const sheets=it.sheets.map(s=>({name:s.name,rows:applyF(s.rows,it.filters&&it.filters[s.name])}));if(!sheets.length)throw new Error('No hay datos en este archivo.');
   const fl=it.filters&&Object.values(it.filters).some(isOn)?'_filtrado':'';
   const many=sheets.length>1,b0=b,nm=s=>b0+(many?'_'+safe(s.name):'')+fl;b=b0+fl;
-  if(to==='csv')return sheets.map(s=>textOut(nm(s)+'.csv',toCsv(s.rows),'text/csv'));
+  if(to==='csv')return sheets.map(s=>csvOut(nm(s)+'.csv',toCsv(s.rows)));
+  if(to==='xlsx')return[{name:b+'.xlsx',blob:await toXlsx(sheets)}];
   if(to==='md')return[textOut(b+'.md',sheets.map(s=>(many?'## '+s.name+'\n\n':'')+toMdTable(s.rows)).join('\n'),'text/markdown')];
   if(to==='txt')return[textOut(b+'.txt',sheets.map(s=>(many?s.name+'\n':'')+s.rows.map(r=>r.map(v=>v==null?'':v instanceof Date?csvCell(v):String(v)).join('\t')).join('\n')).join('\n\n')+'\n')];
   if(to==='json'){const o=many?Object.fromEntries(sheets.map(s=>[s.name,toObjects(s.rows)])):toObjects(sheets[0].rows);return[textOut(b+'.json',JSON.stringify(o),'application/json')]}
@@ -428,7 +440,7 @@ $('dlist').addEventListener('click',async e=>{
   const o=pick(ds.dsh||ds.ddl||ds.dcp||'');if(!o)return;
   if(ds.ddl){const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);toast('Guardado en la carpeta Descargas.')}
   if(ds.dcp){try{await navigator.clipboard.writeText(o.text);toast('Copiado. Pégalo en el chat de Claude.')}catch(x){toast('No se pudo copiar. Usa «Compartir» o «Descargar».')}}
-  if(ds.dsh){const file=new File([o.blob],o.name,{type:/\.csv$/.test(o.name)?'text/csv':o.text!=null?'text/plain':'application/octet-stream'});
+  if(ds.dsh){const file=new File([o.blob],o.name,{type:/\.csv$/.test(o.name)?'text/csv':/\.xlsx$/.test(o.name)?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':o.text!=null?'text/plain':'application/octet-stream'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(x){}}else toast('Este navegador no deja compartir este archivo. Usa «Descargar».')}
 });
 $('dclear').addEventListener('click',()=>{docs=[];drender()});
@@ -443,7 +455,7 @@ async function runDocs(){
   dbusy=false;drender();
 }
 $('dgo').addEventListener('click',()=>runDocs());
-window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet'})[target],
+window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet',xlsx:'Excel'})[target],
   outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&CAN[d.kind].includes(target)).length};
 setFmt(target);
 }

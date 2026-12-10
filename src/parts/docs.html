@@ -11,6 +11,7 @@
     <button data-f="csv" aria-pressed="false">CSV<small>Tablas, lo más ligero</small></button>
     <button data-f="txt" aria-pressed="false">Texto<small>Solo el texto</small></button>
     <button data-f="json" aria-pressed="false">JSON<small>Datos estructurados</small></button>
+    <button data-f="xlsx" aria-pressed="false">Excel<small>Para abrir y revisar</small></button>
     <button data-f="parquet" aria-pressed="false">Parquet<small>Tablas grandes, para código</small></button>
   </div>
   <p class="note" id="dhint" style="margin-top:10px"></p>
@@ -30,7 +31,8 @@
     <div class="set help">
       <ol>
         <li><b>Markdown</b> para textos (PDF, Word): conserva títulos, listas y tablas y gasta muchos menos tokens que el PDF.</li>
-        <li><b>CSV</b> para tablas y Excel: es el formato más compacto. Un Excel con varias hojas da un CSV por hoja.</li>
+        <li><b>CSV</b> para tablas: es el formato más compacto. Un Excel con varias hojas da un CSV por hoja. Se abre bien en Excel en español.</li>
+        <li><b>Excel</b> si quieres abrir el resultado y revisarlo tú: todas las hojas en un solo .xlsx.</li>
         <li><b>Fotos con texto</b> (tickets, apuntes, documentos fotografiados): la app lee el texto y lo pasa a Markdown. Gasta muchísimos menos tokens que la foto, pero se pierde la imagen. La primera vez descarga el lector de texto (unos 10 MB). Para fotos normales usa el ajuste <b>Para Claude</b> en «Fotos y vídeos».</li>
         <li><b>Texto</b> cuando solo importa el contenido, sin formato.</li>
         <li><b>JSON</b> si quieres los datos con nombre de columna en cada fila.</li>
@@ -59,7 +61,7 @@
     <h3>Guardar como plantilla</h3>
     <p class="note" style="margin:0 0 8px">Para ficheros que bajas cada mes: la próxima vez que elijas uno con las mismas columnas, se aplicará solo (también al procesar una carpeta entera).</p>
     <div class="tplrow"><input id="fvtname" placeholder="Nombre, p. ej. Facturación mensual" aria-label="Nombre de la plantilla">
-      <select id="fvtfmt" aria-label="Formato de salida"><option value="">Formato: el elegido arriba</option><option value="csv">Sale en CSV</option><option value="md">Sale en Markdown</option><option value="parquet">Sale en Parquet</option><option value="json">Sale en JSON</option><option value="txt">Sale en Texto</option></select>
+      <select id="fvtfmt" aria-label="Formato de salida"><option value="">Formato: el elegido arriba</option><option value="csv">Sale en CSV</option><option value="xlsx">Sale en Excel</option><option value="md">Sale en Markdown</option><option value="parquet">Sale en Parquet</option><option value="json">Sale en JSON</option><option value="txt">Sale en Texto</option></select>
       <button class="btn ghost sm" id="fvtsave">Guardar plantilla</button></div>
     <div class="ovf"><span class="badge" id="fvbadge"></span><button class="btn ghost sm" id="fvreset">Quitar filtros</button><button class="btn" id="fvok">Aplicar</button></div>
   </div>
