@@ -263,7 +263,10 @@ async function convert(it,to){
   await loadSheets(it);if(!it.filters&&!it.notpl){const t=matchTpl(it);if(t)useTpl(it,t)}
   const sheets=it.sheets.map(s=>({name:s.name,rows:applyF(s.rows,it.filters&&it.filters[s.name])}));if(!sheets.length)throw new Error('No hay datos en este archivo.');
   const fl=it.filters&&Object.values(it.filters).some(isOn)?'_filtrado':'';
-  const many=sheets.length>1,b0=b,nm=s=>b0+(many?'_'+safe(s.name):'')+fl;b=b0+fl;
+  return tableOut(b+fl,sheets,to);
+}
+async function tableOut(b,sheets,to){
+  const many=sheets.length>1,nm=s=>b+(many?'_'+safe(s.name):'');
   if(to==='csv')return sheets.map(s=>csvOut(nm(s)+'.csv',toCsv(s.rows)));
   if(to==='xlsx')return[{name:b+'.xlsx',blob:await toXlsx(sheets)}];
   if(to==='md')return[textOut(b+'.md',sheets.map(s=>(many?'## '+s.name+'\n\n':'')+toMdTable(s.rows)).join('\n'),'text/markdown')];
@@ -271,6 +274,38 @@ async function convert(it,to){
   if(to==='json'){const o=many?Object.fromEntries(sheets.map(s=>[s.name,toObjects(s.rows)])):toObjects(sheets[0].rows);return[textOut(b+'.json',JSON.stringify(o),'application/json')]}
   if(to==='parquet'){const outs=[];for(const s of sheets)outs.push({name:nm(s)+'.parquet',blob:await toParquet(s.rows)});return outs}
 }
+
+/* ---- unir tablas en un solo archivo ---- */
+let merge=false,addSrc=true;
+try{merge=localStorage.getItem('reductor-unir')==='1';addSrc=localStorage.getItem('reductor-origen')!=='0'}catch(e){}
+async function runMerge(list){
+  const groups=new Map();
+  for(const d of list){d.status='work';d.step='Leyendo para unir';drender();
+    try{await loadSheets(d);if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
+      for(const sh of d.sheets){const rows=applyF(sh.rows,d.filters&&d.filters[sh.name]);if(!rows.length||!rows[0].length)continue;
+        const key=headers(rows[0]).join('|').toLowerCase();let g=groups.get(key);
+        if(!g){g={header:rows[0],body:[],docs:[],fmts:new Set(),tpls:new Set(),filt:false,sheet:d.sheets.length>1?sh.name:''};groups.set(key,g)}
+        const label=d.file.name+(d.sheets.length>1?' · '+sh.name:'');
+        for(let r=1;r<rows.length;r++)g.body.push(addSrc?[label,...rows[r]]:rows[r]);
+        if(!g.docs.includes(d))g.docs.push(d);g.fmts.add(d.fmt||'');if(d.tpl)g.tpls.add(d.tpl);if(d.filters&&Object.values(d.filters).some(isOn))g.filt=true}
+      d.step=''}
+    catch(e){d.status='err';d.err=friendly(e);d.step='';drender()}}
+  const gs=[...groups.values()],multi=gs.filter(g=>g.docs.length>1).length;let k=0;
+  for(const g of gs){
+    const fm=g.fmts.size===1&&[...g.fmts][0]&&CAN.sheet.includes([...g.fmts][0])?[...g.fmts][0]:target;
+    const single=g.docs.length===1;
+    const name=single?base(g.docs[0].file.name)+(g.sheet?'_'+safe(g.sheet):'')+(g.filt?'_filtrado':''):'consolidado'+(g.tpls.size===1?'_'+safe([...g.tpls][0]).replace(/\s+/g,'_'):'')+(multi>1?'_'+(++k):'');
+    const rows=[addSrc&&!single?['Archivo',...g.header]:g.header,...(single&&addSrc?g.body.map(r=>r.slice(1)):g.body)];
+    const d0=g.docs[0];d0.status='work';d0.step='Creando el archivo';drender();
+    try{const outs=await tableOut(name,[{name:'Consolidado',rows}],fm);
+      d0.outs=(d0.outs||[]).concat(outs);
+      for(const d of g.docs){if(d.status==='err')continue;d.note=single?(gs.length>1?'Sus columnas son distintas a las de los demás: sale en un archivo aparte.':''):`Unido con ${g.docs.length-1} archivo${g.docs.length>2?'s':''} más en «${outs[0].name}»: ${(rows.length-1).toLocaleString('es-ES')} filas.`;
+        if(d!==d0){d.status='merged';d.outs=null}else d.status='done'}}
+    catch(e){d0.status='err';d0.err=friendly(e)}
+    d0.step='';drender()}
+  for(const d of list)if(d.status==='work'){d.status='pend';d.step=''}
+}
+function setMerge(v){merge=v;$('dmerge').checked=v;const fm=document.getElementById('fmerge');if(fm)fm.checked=v;$('dsrcw').hidden=!v;try{localStorage.setItem('reductor-unir',v?'1':'0')}catch(e){}for(const d of docs)if(!dbusy&&TAB.includes(d.kind)){d.outs=null;d.status='pend';d.note=''}drender()}
 
 /* ---- ver y filtrar tablas ---- */
 const TAB=['sheet','parquet','json'];
@@ -420,6 +455,7 @@ function dcard(d){
   let meta=LABEL[d.kind]+' · '+fmt(d.file.size),acts='',bar='';const fs=TAB.includes(d.kind)?fsummary(d):'';if(fs)meta+=`<br><span style="color:var(--acc2)">${esc(fs)}</span>`;
   if(!CAN[d.kind].includes(target))meta+=`<br><span class="bad">No se puede pasar a ${target.toUpperCase()}. Elige ${CAN[d.kind].map(x=>x.toUpperCase()).join(', ')}.</span>`;
   if(d.status==='work'){meta+=' · '+(d.step?d.step+(d.pct?' '+Math.round(d.pct*100)+'%':'')+'…':'Convirtiendo…');bar=`<div class="bar"><i style="width:${d.pct?Math.round(d.pct*100):15}%"></i></div>`}
+  if(d.note)meta+=`<br><span class="gain">${esc(d.note)}</span>`;
   if(d.status==='err')meta+=errHtml(d.err);
   if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
@@ -429,7 +465,7 @@ function dcard(d){
 }
 function drender(){
   $('dlist').innerHTML=docs.length?docs.map(dcard).join(''):'<div class="empty">Aún no has elegido ningún documento.</div>';
-  const pend=docs.filter(d=>!d.outs&&d.status!=='err'&&CAN[d.kind].includes(target)).length;
+  const pend=docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length;
   $('dgo').disabled=dbusy||!pend;$('dgo').textContent=dbusy?'Convirtiendo…':'Convertir';$('dclear').hidden=!docs.length||dbusy;
 }
 const pick=v=>{const[a,b]=v.split(':');const d=docs.find(x=>x.id==a);return d&&d.outs&&d.outs[+b]};
@@ -446,7 +482,8 @@ $('dlist').addEventListener('click',async e=>{
 $('dclear').addEventListener('click',()=>{docs=[];drender()});
 async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
-  for(const d of docs){if(d.outs||d.status==='err'||!CAN[d.kind].includes(target))continue;
+  if(merge){const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err');if(tab.length>1&&tab.some(d=>!d.outs&&d.status!=='merged')){for(const d of tab){d.outs=null;d.note=''}await runMerge(tab)}}
+  for(const d of docs){if(d.outs||d.status==='err'||d.status==='merged'||!CAN[d.kind].includes(target))continue;
     d.status='work';drender();
     try{if(TAB.includes(d.kind)&&!d.filters&&!d.notpl){d.step='Buscando plantilla';drender();await loadSheets(d);const t=matchTpl(d);if(t)useTpl(d,t);d.step=''}
       d.outs=await convert(d,d.fmt&&CAN[d.kind].includes(d.fmt)?d.fmt:target);d.status='done'}catch(e){d.status='err';d.err=friendly(e)}
@@ -456,7 +493,10 @@ async function runDocs(){
 }
 $('dgo').addEventListener('click',()=>runDocs());
 window.__docs={add:dadd,run:runDocs,kind:f=>{const k=kindOf(f);return k==='doc'?null:k},target:()=>target,label:()=>({md:'Markdown',csv:'CSV',txt:'Texto',json:'JSON',parquet:'Parquet',xlsx:'Excel'})[target],
-  outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&CAN[d.kind].includes(target)).length};
-setFmt(target);
+  outs:()=>docs.filter(d=>d.outs).flatMap(d=>d.outs.map(o=>({name:o.name,blob:o.blob,rel:d.file._rel||''}))),pending:()=>docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length};
+$('dmerge').addEventListener('change',e=>setMerge(e.target.checked));
+$('dsrc').addEventListener('change',e=>{addSrc=e.target.checked;try{localStorage.setItem('reductor-origen',addSrc?'1':'0')}catch(x){}setMerge(merge)});
+$('dsrc').checked=addSrc;window.__docs.setMerge=setMerge;
+setFmt(target);setMerge(merge);
 }
 </script>

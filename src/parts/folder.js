@@ -23,6 +23,7 @@ function distribute(fs){
   st('Carpeta «'+fname+'»: '+parts.join(', ')+(other?' ('+other+' archivo'+(other>1?'s':'')+' de otro tipo se deja'+(other>1?'n':'')+' igual)':'')+'.'+(docs.length?' Los documentos pasarán a '+D.label()+' (puedes cambiarlo en la pestaña Documentos).':'')+(dirH?' El resultado se guardará en una carpeta «reducidas» dentro de ella.':''));
   $('frun').hidden=false;$('fsave').hidden=true;
 }
+$('fmerge').addEventListener('change',e=>window.__docs.setMerge(e.target.checked));
 $('fpick').addEventListener('click',async()=>{
   if(window.showDirectoryPicker){
     try{dirH=await showDirectoryPicker({mode:'readwrite',id:'reductor'})}catch(e){if(e&&e.name==='AbortError')return;dirH=null;$('fdir').click();return}
