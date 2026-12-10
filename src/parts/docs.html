@@ -1,6 +1,6 @@
-<section id="tDocs" hidden>
+<section id="tDocs" hidden><div class="ca">
   <div class="drop" id="ddrop">
-    <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#1b0f0a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
+    <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
     <strong>Elegir documentos</strong>
     <span>PDF, Word, Excel, CSV, Parquet, JSON, HTML, texto o fotos con texto (tickets, apuntes…).</span>
     <input id="dpick" type="file" multiple aria-label="Elegir documentos">
@@ -15,21 +15,7 @@
     <button data-f="parquet" aria-pressed="false">Parquet<small>Tablas grandes, para código</small></button>
   </div>
   <p class="note" id="dhint" style="margin-top:10px"></p>
-  <h2>Tus documentos</h2>
-  <div class="list" id="dlist"><div class="empty">Aún no has elegido ningún documento.</div></div>
-  <label class="chk"><input type="checkbox" id="dmerge"> Unir todas las tablas en un solo archivo</label>
-  <div class="allw" id="dallw" hidden><button class="btn ghost sm" id="dfvall">Ver y filtrar todas juntas</button> <button class="btn ghost sm" id="dfvallclr" hidden>Quitar filtro común</button><p class="note" id="dfvallst" style="margin:6px 0 0"></p></div>
-  <label class="chk sub" id="dsrcw" hidden><input type="checkbox" id="dsrc" checked> Añadir la columna «Archivo» con el nombre de cada fichero</label>
-  <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
-  <details style="margin-top:22px" id="tplbox">
-    <summary>Plantillas guardadas <span id="tplcount"></span></summary>
-    <div class="set">
-      <div id="tpllist"></div>
-      <div class="acts"><button class="btn ghost sm" id="tplexp">Exportar plantillas</button><label class="btn ghost sm" for="tplimp" style="display:inline-flex;align-items:center">Importar plantillas</label><input type="file" id="tplimp" accept=".json,application/json" class="vh"></div>
-      <p class="note">Las plantillas se guardan en este navegador. Para usarlas en otro dispositivo (por ejemplo, del PC al móvil), expórtalas aquí e impórtalas allí.</p>
-    </div>
-  </details>
-  <details style="margin-top:12px">
+  <details style="margin-top:18px">
     <summary>¿Qué formato elijo para pasárselo a Claude?</summary>
     <div class="set help">
       <ol>
@@ -45,6 +31,23 @@
       <p style="margin:0">Los PDF escaneados (fotos de papel) no tienen texto dentro y no se pueden convertir aquí.</p>
     </div>
   </details>
+</div><div class="cb">
+  <h2>Tus documentos</h2>
+  <div class="list" id="dlist"><div class="empty">Aún no has elegido ningún documento.</div></div>
+  <label class="chk"><input type="checkbox" id="dmerge"> Unir todas las tablas en un solo archivo</label>
+  <div class="allw" id="dallw" hidden><button class="btn ghost sm" id="dfvall">Ver y filtrar todas juntas</button> <button class="btn ghost sm" id="dfvallclr" hidden>Quitar filtro común</button><p class="note" id="dfvallst" style="margin:6px 0 0"></p></div>
+  <label class="chk sub" id="dsrcw" hidden><input type="checkbox" id="dsrc" checked> Añadir la columna «Archivo» con el nombre de cada fichero</label>
+  <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
+  <details style="margin-top:22px" id="tplbox">
+    <summary>Plantillas guardadas <span id="tplcount"></span></summary>
+    <div class="set">
+      <div id="tpllist"></div>
+      <div class="acts"><button class="btn ghost sm" id="tplexp">Exportar plantillas</button><label class="btn ghost sm" for="tplimp" style="display:inline-flex;align-items:center">Importar plantillas</label><input type="file" id="tplimp" accept=".json,application/json" class="vh"></div>
+      <p class="note">Las plantillas se guardan en este navegador. Para usarlas en otro dispositivo (por ejemplo, del PC al móvil), expórtalas aquí e impórtalas allí.</p>
+    </div>
+  </details>
+
+</div>
 </section>
 <div class="ov" id="fv" hidden role="dialog" aria-modal="true" aria-labelledby="fvt">
   <div class="ovin">
