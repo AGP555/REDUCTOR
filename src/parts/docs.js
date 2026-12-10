@@ -223,6 +223,7 @@ function typeCols(rows,d){
 /* ---- conversiones ---- */
 async function sheetsOf(it){
   const f=it.file,n=f.name.toLowerCase();
+  if(it.kind==='parquet'&&f.size>10*1048576){const g=pqChunks(f,null,50000),r=await g.next();await g.return();const rows=r.value?r.value.rows:[[]];it.partial=rows.length-1;return[{name:base(f.name),rows}]}
   if(it.kind==='parquet'){const PQ=await getPq();const buf=await f.arrayBuffer();const objs=await PQ.parquetReadObjects({file:buf,compressors:PQ.compressors});const h=objs.length?Object.keys(objs[0]):[];
     return[{name:base(f.name),rows:[h,...objs.map(o=>h.map(k=>{const v=o[k];return typeof v==='bigint'?Number(v):v instanceof Date?v:(v!=null&&typeof v==='object')?JSON.stringify(v):v}))]}]}
   if(it.kind==='json'){let j=JSON.parse(await f.text());if(!Array.isArray(j)){const arr=Object.values(j).find(Array.isArray);if(arr)j=arr;else j=[j]}
@@ -323,7 +324,7 @@ async function openAll(){
 }
 function allClosed(d){mergeView={key:d.key,f:d.filters&&d.filters.Todas||{q:'',conds:[],cols:null}};for(const x of docs)if(TAB.includes(x.kind)){x.outs=null;x.note='';if(x.status!=='err')x.status='pend'}allSummary();drender()}
 function allSummary(){const f=mergeView&&mergeView.f,on=isOn(f);$('dfvallst').textContent=on?'Filtro común: '+((f.conds||[]).filter(c=>mkTest(c,0)).length)+' condición(es)'+(f.cols?', '+f.cols.length+' columnas':'')+(f.q?', búsqueda «'+f.q+'»':'')+'. Se aplica a todas las tablas al unirlas.':'Sin filtro común: cada fichero usa su propio filtro o plantilla.';$('dfvallclr').hidden=!on}
-function setMerge(v){merge=v;$('dmerge').checked=v;const fm=document.getElementById('fmerge');if(fm)fm.checked=v;$('dsrcw').hidden=!v;$('dallw').hidden=!v;try{localStorage.setItem('reductor-unir',v?'1':'0')}catch(e){}for(const d of docs)if(!dbusy&&TAB.includes(d.kind)){d.outs=null;d.status='pend';d.note=''}drender()}
+function setMerge(v){merge=v;$('dmerge').checked=v;const fm=document.getElementById('fmerge');if(fm)fm.checked=v;$('dsrcw').hidden=!v;$('dallw').hidden=!v;try{localStorage.setItem('reductor-unir',v?'1':'0')}catch(e){}for(const d of docs)if(!dbusy&&TAB.includes(d.kind)&&!d.nofv){d.outs=null;d.status='pend';d.note=''}drender()}
 
 /* ---- ver y filtrar tablas ---- */
 const TAB=['sheet','parquet','json'];
@@ -485,7 +486,7 @@ drawTpls();
 /* ---- lista ---- */
 let docs=[],dseq=0,dbusy=false,target='md';
 try{const t=localStorage.getItem('reductor-docfmt');if(CAN.sheet.concat('md').includes(t))target=t}catch(e){}
-function setFmt(f){target=f;for(const b of $('dfmt').children)b.setAttribute('aria-pressed',b.dataset.f===f);$('dhint').textContent=HINT[f];try{localStorage.setItem('reductor-docfmt',f)}catch(e){}for(const d of docs)if(!dbusy){d.outs=null;d.err='';d.status='pend'}drender()}
+function setFmt(f){target=f;for(const b of $('dfmt').children)b.setAttribute('aria-pressed',b.dataset.f===f);$('dhint').textContent=HINT[f];try{localStorage.setItem('reductor-docfmt',f)}catch(e){}for(const d of docs)if(!dbusy&&!d.nofv){d.outs=null;d.err='';d.status='pend'}drender()}
 $('dfmt').addEventListener('click',e=>{const b=e.target.closest('button');if(b&&!dbusy)setFmt(b.dataset.f)});
 function dadd(files){for(const f of files){if(!f)continue;const kind=kindOf(f);
   if(kind==='doc'){toast('«'+f.name+'» es un Word antiguo (.doc). Guárdalo como .docx y vuelve a probar.');continue}
@@ -503,7 +504,7 @@ function dcard(d){
   if(d.status==='err')meta+=errHtml(d.err);
   if(d.outs){if(d.conf!=null)meta+=' · Calidad de lectura: '+d.conf+'%';meta+='<br>'+d.outs.map((o,i)=>!o.blob?`<span class="gain">${esc(o.name)}</span> · guardado en «${esc(o.saved)}»`:`<span class="gain">${esc(o.name)}</span> · ${fmt(o.blob.size)}${o.text!=null?' · ≈ '+tok(Math.ceil(o.text.length/4))+' tokens':''}`).join('<br>');
     acts='<div class="acts">'+d.outs.map((o,i)=>{if(!o.blob)return'';const n=d.outs.length>1?' '+(i+1):'';return`<button class="btn sm" data-dsh="${d.id}:${i}">Compartir${n}</button><button class="btn ghost sm" data-ddl="${d.id}:${i}">Descargar${n}</button>${o.text!=null?`<button class="btn ghost sm" data-dcp="${d.id}:${i}">Copiar${n}</button>`:''}`}).join('')+'</div>'}
-  if(TAB.includes(d.kind)&&!dbusy)acts=`<div class="acts"><button class="btn ghost sm" data-dfv="${d.id}">Ver y filtrar</button></div>`+acts;
+  if(TAB.includes(d.kind)&&!dbusy&&!d.nofv)acts=`<div class="acts"><button class="btn ghost sm" data-dfv="${d.id}">Ver y filtrar</button></div>`+acts;
   return`<div class="card ${d.outs?'done':d.status==='err'?'err':''}"><div class="th"><b style="color:var(--acc);font-size:15px">${ICON[d.kind]}</b></div>
     <div><div class="nm">${esc((d.file._rel?d.file._rel+'/':'')+d.file.name)}</div><div class="meta">${meta}</div>${bar}${acts}</div>${dbusy?'':`<button class="x" data-ddel="${d.id}" aria-label="Quitar">✕</button>`}</div>`;
 }

@@ -1,7 +1,19 @@
 /* ---- archivos muy grandes: leer por partes y escribir directamente en disco ---- */
 const BIG=150*1048576,CH=8*1048576,PREV=20*1048576;
 const isCsvF=f=>f instanceof Blob&&(/\.(csv|tsv)$/i.test(f.name)||f.type==='text/csv');
-const isBig=d=>TAB.includes(d.kind)&&isCsvF(d.file)&&d.file.size>BIG;
+const PQBIG=10*1048576;
+const isPq=d=>d.kind==='parquet'&&d.file instanceof Blob;
+const isBig=d=>TAB.includes(d.kind)&&(isCsvF(d.file)&&d.file.size>BIG||isPq(d)&&d.file.size>PQBIG);
+const pqv=v=>typeof v==='bigint'?Number(v):v instanceof Date?v:(v!=null&&typeof v==='object')?JSON.stringify(v,(k,x)=>typeof x==='bigint'?Number(x):x):v;
+async function*pqChunks(f,onp,max){const PQ=await getPq();let buf=await f.arrayBuffer();const meta=PQ.parquetMetadata(buf),hdr=PQ.parquetSchema(meta).children.map(c=>c.element.name),n=Number(meta.num_rows)||1;
+  let gs=0,first=true;
+  for(const rg of meta.row_groups){const gn=Number(rg.num_rows),step=max?Math.min(max,gn):(gn<=1000000?gn:500000);
+    for(let a=gs;a<gs+gn;a+=step){const b=Math.min(gs+gn,a+step);
+      const rows=await new Promise((res,rej)=>{PQ.parquetRead({file:buf,metadata:meta,rowStart:a,rowEnd:b,compressors:PQ.compressors,onComplete:res}).catch(rej)});
+      const out=rows.map(r=>r.map(pqv));if(first){out.unshift(hdr);first=false}
+      yield{rows:out,typed:true};if(onp)onp(b/n);if(max&&b>=max){buf=null;return}}
+    gs+=gn}
+  if(first)yield{rows:[hdr],typed:true};buf=null}
 const gb=b=>b>=1073741824?(b/1073741824).toFixed(1).replace('.',',')+' GB':Math.round(b/1048576).toLocaleString('es-ES')+' MB';
 function safeCut(t){let i=t.lastIndexOf('\n');if(i<0)return 0;let q=0,j=-1;while((j=t.indexOf('"',j+1))>=0&&j<i)q++;
   while(q%2){const k=t.lastIndexOf('\n',i-1);if(k<0)return 0;let j2=k;while((j2=t.indexOf('"',j2+1))>=0&&j2<i)q--;i=k}return i+1}
@@ -30,7 +42,7 @@ async function runBig(list,dir){
   for(const d of list){d.status='work';d.step='Preparando';d.pct=0;d.outs=null;d.note='';drender();
     try{await loadSheets(d);if(!d.filters&&!d.notpl){const t=matchTpl(d);if(t)useTpl(d,t)}
       const sname=d.sheets[0]&&d.sheets[0].name,rk0=d.sheets[0]?headers(d.sheets[0].rows[0]||[]).join('|').toLowerCase():'';
-      const src=isBig(d)||isCsvF(d.file)?[{name:sname,it:csvChunks(d.file,p=>{d.pct=p;dpaint()})}]:d.sheets.map(s=>({name:s.name,it:(async function*(){yield{rows:s.rows,d:';',typed:true}})()}));
+      const src=isPq(d)?[{name:sname,it:pqChunks(d.file,p=>{d.pct=p;dpaint()})}]:isCsvF(d.file)?[{name:sname,it:csvChunks(d.file,p=>{d.pct=p;dpaint()})}]:d.sheets.map(s=>({name:s.name,it:(async function*(){yield{rows:s.rows,d:';',typed:true}})()}));
       for(const s of src){let hdr=null,g=null,f=null;const label=d.file.name+(d.sheets.length>1?' · '+s.name:'');
         for await(const ch of s.it){let rows=ch.rows;if(!hdr){hdr=rows[0];rows=rows.slice(1);
             const rk=headers(hdr).join('|').toLowerCase(),useAll=mergeView&&isOn(mergeView.f)&&rk===mergeView.key;f=useAll?mergeView.f:(d.filters&&(d.filters[s.name]||(s.name===sname?d.filters[sname]:null)));}
@@ -51,11 +63,10 @@ async function runBig(list,dir){
   if(merge)for(const g of groups.values())await fin(g);
   for(const d of list)if(d.status==='work'){d.status='pend';d.step=''}
 }
-function bigSet(){const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err'&&!d.outs&&d.status!=='merged');
-  const tot=tab.reduce((s,d)=>s+(d.file.size||0),0);
-  if(merge&&tab.length>1&&tot>BIG&&tab.some(isBig)||tab.some(isBig))return{list:merge?tab:tab.filter(isBig),tot:merge?tot:tab.filter(isBig).reduce((s,d)=>s+d.file.size,0)};return null}
+function bigSet(){const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err'&&!d.outs&&d.status!=='merged');const bigs=tab.filter(isBig);
+  if(!bigs.length)return null;const list=merge?tab:bigs;return{list,tot:list.reduce((s,d)=>s+(d.file.size||0),0),pq:list.some(isPq)}}
 function bigAsk(b){const fs=!!window.showDirectoryPicker,mob=matchMedia('(pointer:coarse)').matches;
-  $('bigtx').innerHTML=`Vas a procesar <b>${gb(b.tot)}</b> de tablas. Uso el <b>modo para archivos grandes</b>: se leen por partes, se aplican los filtros y plantillas, y el resultado se va guardando en un archivo <b>CSV</b> sin cargarlo todo en memoria. Tarda más o menos 1 minuto por cada GB. No cierres la página mientras tanto.`+
+  $('bigtx').innerHTML=`Vas a procesar <b>${gb(b.tot)}</b> de tablas${b.pq?' (en Parquet comprimido, que ocupan mucho más al abrirlos)':''}. Uso el <b>modo para archivos grandes</b>: se leen por partes, se aplican los filtros y plantillas, y el resultado se va guardando en un archivo <b>CSV</b> sin cargarlo todo en memoria. Tarda más o menos 1 minuto por cada GB. No cierres la página mientras tanto.`+
     (fs?` Al pulsar el botón, elige la carpeta donde quieres guardar el resultado.`:`<br><b>Ojo:</b> este navegador no deja guardar directamente en una carpeta, así que el resultado se junta al final y con tanto volumen puede quedarse sin memoria. Mejor hazlo en el ordenador con Chrome o Edge.`)+
     (mob?`<br><b>Estás en el móvil:</b> para archivos de este tamaño es mucho mejor el ordenador.`:'')+`<br><span class="note">Con este volumen el resultado sale siempre en CSV: Excel no admite más de 1.048.576 filas, y Parquet, Markdown o JSON necesitarían tenerlo todo en memoria.</span>`;
   $('bigok').textContent=fs?'Elegir carpeta y empezar':'Empezar';$('bigbox').hidden=false;$('bigbox').scrollIntoView({behavior:'smooth',block:'center'})}
