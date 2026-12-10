@@ -43,7 +43,7 @@ const P=__PAYLOAD__;
 const d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const e=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
 const K='reductor-clave';
-if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
 async function open(key){
   const buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:d(P.i)},key,d(P.c));
   const html=new TextDecoder().decode(buf);

@@ -21,7 +21,8 @@ try{const t=localStorage.getItem('reductor-tab');if(t==='docs')show('docs')}catc
 
 /* ---- carga perezosa de librerías ---- */
 const loaded={};
-function script(src){return loaded[src]||(loaded[src]=new Promise((r,j)=>{const s=document.createElement('script');s.src=src;s.onload=r;s.onerror=()=>{delete loaded[src];j(new Error('No se pudo cargar una pieza de la app. Comprueba la conexión y prueba otra vez.'))};document.head.appendChild(s)}))}
+const VER='__APPVER__';
+function script(src){return loaded[src]||(loaded[src]=new Promise((r,j)=>{const s=document.createElement('script');s.src=src+(src.includes('?')?'&':'?')+'v='+VER;s.onload=r;s.onerror=()=>{delete loaded[src];j(new Error('No se pudo cargar una pieza de la app. Comprueba la conexión y prueba otra vez.'))};document.head.appendChild(s)}))}
 let pdfjs=null;
 async function getPdf(){if(!pdfjs){const u=new URL('lib/pdf.min.mjs',location.href).href;pdfjs=await import(u);pdfjs.GlobalWorkerOptions.workerSrc=new URL('lib/pdf.worker.min.mjs',location.href).href}return pdfjs}
 const getXlsx=()=>script('lib/xlsx.js').then(()=>window.XLSX);
