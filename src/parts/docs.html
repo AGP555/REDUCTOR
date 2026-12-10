@@ -1,4 +1,6 @@
-<section id="tDocs" hidden><div class="ca">
+<section id="tDocs" hidden>
+<div class="subtabs" id="dsub" role="tablist"><button data-s="g" aria-pressed="true">Gestión<small>Convertir, filtrar y unir</small></button><button data-s="c" aria-pressed="false">Combinar<small>Cruzar y resumir tablas</small></button></div>
+<div id="dG"><div class="ca">
   <div class="drop" id="ddrop">
     <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg></div>
     <strong>Elegir documentos</strong>
@@ -37,7 +39,6 @@
   <label class="chk"><input type="checkbox" id="dmerge"> Unir todas las tablas en un solo archivo</label>
   <div class="allw" id="dallw" hidden><button class="btn ghost sm" id="dfvall">Ver y filtrar todas juntas</button> <button class="btn ghost sm" id="dfvallclr" hidden>Quitar filtro común</button><p class="note" id="dfvallst" style="margin:6px 0 0"></p></div>
   <label class="chk sub" id="dsrcw" hidden><input type="checkbox" id="dsrc" checked> Añadir la columna «Archivo» con el nombre de cada fichero</label>
-  <div class="xcard"><div><b>Cruzar y resumir tablas</b><span>Como BUSCARX y SUMAR.SI.CONJUNTO de Excel: une tablas por una columna común (por ejemplo, el código de paciente) o saca totales por grupos.</span></div><button class="btn ghost sm" id="cxopen">Cruzar tablas</button></div>
   <div class="acts" style="margin-top:12px"><button class="btn" id="dgo" disabled>Convertir</button><button class="btn ghost sm" id="dclear" hidden>Vaciar lista</button></div>
   <details style="margin-top:22px" id="tplbox">
     <summary>Plantillas guardadas <span id="tplcount"></span></summary>
@@ -49,6 +50,21 @@
   </details>
 
 </div>
+</div>
+<div id="dC" hidden><div class="ca">
+  <div class="drop" id="cdrop">
+    <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg></div>
+    <strong>Elegir tablas</strong>
+    <span>Excel, CSV, Parquet o JSON. Elige todas las que quieras combinar.</span>
+    <input id="cpick" type="file" multiple aria-label="Elegir tablas">
+  </div>
+  <div class="xcard"><div><b>Cruzar y resumir</b><span>Como BUSCARX y SUMAR.SI.CONJUNTO de Excel: une tablas por una columna común (por ejemplo, el código de paciente) o saca totales por grupos. Te avisa de los datos que no cruzan y en qué tabla faltan.</span></div><button class="btn" id="cxopen">Cruzar y resumir</button></div>
+</div><div class="cb">
+  <h2>Tus tablas</h2>
+  <div class="list" id="clist"></div>
+  <p class="note" style="margin-top:10px">Las tablas que crees aparecen aquí listas para descargar en Excel. Si las filtras con «Ver y filtrar», pulsa «Crear archivos» para sacarlas de nuevo (en el formato elegido en Gestión).</p>
+  <div class="acts" style="margin-top:12px"><button class="btn ghost sm" id="cgo">Crear archivos</button></div>
+</div></div>
 </section>
 <div class="ov" id="fv" hidden role="dialog" aria-modal="true" aria-labelledby="fvt">
   <div class="ovin">

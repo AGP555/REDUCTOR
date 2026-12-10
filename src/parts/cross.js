@@ -121,10 +121,16 @@ $('cxbody').addEventListener('click',e=>{const b=e.target.closest('button[data-a
   else return;cxDraw()});
 async function dl(o){const u=URL.createObjectURL(o.blob),a=document.createElement('a');a.href=u;a.download=o.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000)}
 $('cxav').addEventListener('click',async()=>{if(!cxRes)return;const nm=safe($('cxname').value||'cruce');const o=(await tableOut(nm+'_avisos',[{name:'Avisos',rows:[AVH,...cxRes.av]}],'xlsx'))[0];dl(o);toast('Guardado en la carpeta Descargas.')});
-$('cxok').addEventListener('click',()=>{if(!cxRes)return;const nm=safe($('cxname').value||'cruce');
-  docs.push(vdoc(nm,cx.sum.on?'Resumen':'Cruce',cxRes.out));
-  if(cxRes.av.length)docs.push(vdoc(nm+'_avisos','Avisos',[AVH,...cxRes.av]));
-  const n=cxRes.av.length;closeCx();drender();toast('Tabla «'+nm+'» añadida a la lista'+(n?' junto con sus avisos':'')+'. Pulsa «Convertir» para descargarla.')});
+$('cxok').addEventListener('click',async()=>{if(!cxRes)return;const nm=safe($('cxname').value||'cruce'),R=cxRes,sum=cx.sum.on;closeCx();
+  const add=async(n,sh,rows)=>{const d=vdoc(n,sh,rows);d.notpl=true;d.outs=await tableOut(n,d.sheets,'xlsx');d.status='done';docs.push(d)};
+  try{await add(nm,sum?'Resumen':'Cruce',R.out);if(R.av.length)await add(nm+'_avisos','Avisos',[AVH,...R.av])}catch(e){toast(errText(e))}
+  drender();toast('Tabla «'+nm+'» creada'+(R.av.length?' junto con sus avisos':'')+'. Ya la puedes descargar.')});
+$('cpick').addEventListener('change',e=>{const fs=[...(e.target.files||[])];if(fs.length){const ok=fs.filter(f=>TAB.includes(kindOf(f)));if(ok.length<fs.length)toast('Aquí solo valen tablas (Excel, CSV, Parquet o JSON).');dadd(ok)}setTimeout(()=>{e.target.value=''},0)});
+{const cd=$('cdrop');['dragenter','dragover'].forEach(t=>cd.addEventListener(t,e=>{e.preventDefault();cd.classList.add('over')}));['dragleave','drop'].forEach(t=>cd.addEventListener(t,e=>{e.preventDefault();cd.classList.remove('over')}));cd.addEventListener('drop',e=>dadd([...e.dataTransfer.files].filter(f=>TAB.includes(kindOf(f)))))}
+$('cgo').addEventListener('click',()=>runDocs());
+function dsub(s){for(const b of $('dsub').children)b.setAttribute('aria-pressed',b.dataset.s===s);$('dG').hidden=s!=='g';$('dC').hidden=s!=='c';try{localStorage.setItem('reductor-dsub',s)}catch(e){}}
+$('dsub').addEventListener('click',e=>{const b=e.target.closest('button');if(b)dsub(b.dataset.s)});
+try{dsub(localStorage.getItem('reductor-dsub')==='c'?'c':'g')}catch(e){dsub('g')}
 $('cxsave').addEventListener('click',()=>{const name=$('cxsname').value.trim();if(!name){toast('Escribe un nombre para el cruce.');$('cxsname').focus();return}
   const s={name,main:cxSig(cx.T[cx.main]),joins:cx.joins.map(j=>({t:cxSig(cx.T[j.t]),keys:j.keys,cols:j.cols})),sum:cx.sum};
   const l=cxSaved().filter(x=>x.name!==name);l.push(s);cxStore(l);toast('Cruce «'+name+'» guardado. La próxima vez, ábrelo y pulsa «Usar».');cxDraw()});

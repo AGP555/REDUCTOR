@@ -507,11 +507,12 @@ function dcard(d){
 }
 function drender(){
   $('dlist').innerHTML=docs.length?docs.map(dcard).join(''):'<div class="empty">Aún no has elegido ningún documento.</div>';
+  {const tl=docs.filter(d=>TAB.includes(d.kind));$('clist').innerHTML=tl.length?tl.map(dcard).join(''):'<div class="empty">Aún no has elegido ninguna tabla.</div>';$('cgo').disabled=dbusy||!tl.some(d=>!d.outs&&d.status!=='err'&&d.status!=='merged');$('cgo').textContent=dbusy?'Creando…':'Crear archivos'}
   const pend=docs.filter(d=>!d.outs&&d.status!=='err'&&d.status!=='merged'&&CAN[d.kind].includes(target)).length;
   $('dgo').disabled=dbusy||!pend;$('dgo').textContent=dbusy?'Convirtiendo…':'Convertir';$('dclear').hidden=!docs.length||dbusy;
 }
 const pick=v=>{const[a,b]=v.split(':');const d=docs.find(x=>x.id==a);return d&&d.outs&&d.outs[+b]};
-$('dlist').addEventListener('click',async e=>{
+const onList=async e=>{
   const t=e.target.closest('button');if(!t)return;const ds=t.dataset;
   if(ds.ddel){docs=docs.filter(d=>d.id!=ds.ddel);drender();return}
   if(ds.dfv){const d=docs.find(x=>x.id==ds.dfv);if(d)openFv(d);return}
@@ -520,7 +521,7 @@ $('dlist').addEventListener('click',async e=>{
   if(ds.dcp){try{await navigator.clipboard.writeText(o.text);toast('Copiado. Pégalo en el chat de Claude.')}catch(x){toast('No se pudo copiar. Usa «Compartir» o «Descargar».')}}
   if(ds.dsh){const file=new File([o.blob],o.name,{type:/\.csv$/.test(o.name)?'text/csv':/\.xlsx$/.test(o.name)?'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':o.text!=null?'text/plain':'application/octet-stream'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file]})}catch(x){}}else toast('Este navegador no deja compartir este archivo. Usa «Descargar».')}
-});
+};$('dlist').addEventListener('click',onList);$('clist').addEventListener('click',onList);
 $('dclear').addEventListener('click',()=>{docs=[];drender()});
 async function runDocs(){
   if(dbusy)return;dbusy=true;drender();
