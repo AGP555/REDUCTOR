@@ -44,7 +44,7 @@ function kindOf(f){
   return null;
 }
 const LABEL={image:'Foto con texto',pdf:'PDF',docx:'Word',sheet:'Hoja de cálculo',parquet:'Parquet',json:'JSON',html:'Página web',text:'Texto'};
-const CAN={image:['md','txt','json'],pdf:['md','txt','csv','json','xlsx'],docx:['md','txt','csv','xlsx'],sheet:['csv','xlsx','md','json','parquet','txt'],parquet:['csv','xlsx','md','json','txt'],json:['csv','xlsx','md','parquet','txt','json'],html:['md','txt','csv','xlsx'],text:['md','txt']};
+const CAN={image:['md','txt','json'],pdf:['md','txt','csv','json','xlsx'],docx:['md','txt','csv','xlsx'],sheet:['csv','xlsx','md','json','parquet','txt'],parquet:['csv','xlsx','md','json','txt','parquet'],json:['csv','xlsx','md','parquet','txt','json'],html:['md','txt','csv','xlsx'],text:['md','txt']};
 const HINT={md:'Markdown: ideal para PDF, Word y fotos con texto (tickets, apuntes, documentos). Las hojas de cálculo salen como tablas.',csv:'CSV: tablas en el formato más ligero. Se abre bien en Excel en español (columnas separadas por punto y coma). En PDF intenta reconstruir las tablas sencillas.',txt:'Texto: solo el contenido, sin formato.',json:'JSON: datos con el nombre de la columna en cada fila. En PDF, el texto de cada página.',parquet:'Parquet: para tablas grandes que se analizan con código. Solo para Excel, CSV y JSON.',xlsx:'Excel: un .xlsx con cada hoja y cada columna en su sitio, para abrirlo y revisarlo.'};
 
 /* ---- utilidades de texto y tablas ---- */
@@ -222,7 +222,7 @@ function typeCols(rows,d){
 /* ---- conversiones ---- */
 async function sheetsOf(it){
   const f=it.file,n=f.name.toLowerCase();
-  if(it.kind==='parquet'){const PQ=await getPq();const buf=await f.arrayBuffer();const objs=await PQ.parquetReadObjects({file:buf});const h=objs.length?Object.keys(objs[0]):[];
+  if(it.kind==='parquet'){const PQ=await getPq();const buf=await f.arrayBuffer();const objs=await PQ.parquetReadObjects({file:buf,compressors:PQ.compressors});const h=objs.length?Object.keys(objs[0]):[];
     return[{name:base(f.name),rows:[h,...objs.map(o=>h.map(k=>{const v=o[k];return typeof v==='bigint'?Number(v):v instanceof Date?v:(v!=null&&typeof v==='object')?JSON.stringify(v):v}))]}]}
   if(it.kind==='json'){let j=JSON.parse(await f.text());if(!Array.isArray(j)){const arr=Object.values(j).find(Array.isArray);if(arr)j=arr;else j=[j]}
     if(j.every(Array.isArray))return[{name:base(f.name),rows:j}];
