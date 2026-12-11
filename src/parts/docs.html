@@ -67,6 +67,15 @@
   <div class="acts" style="margin-top:12px"><button class="btn ghost sm" id="cgo">Crear archivos</button></div>
 </div></div>
 </section>
+<section id="tView" hidden><div class="ca">
+  <div class="drop" id="vdrop">
+    <div class="ico"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div>
+    <strong>Elegir una tabla para ver</strong>
+    <span>Parquet, CSV, Excel o JSON. Ves sus columnas, de qué tipo son y las primeras filas, sin cargar el archivo entero.</span>
+    <input id="vpick" type="file" aria-label="Elegir una tabla para ver">
+  </div>
+  <p class="note" style="margin-top:10px">Solo se lee: el archivo no cambia. Para quitar filas o columnas, pulsa el botón que aparece al abrirlo.</p>
+</div><div class="cb"><div id="vout"><div class="empty">Elige un archivo para ver su estructura.</div></div></div></section>
 <div class="ov" id="fv" hidden role="dialog" aria-modal="true" aria-labelledby="fvt">
   <div class="ovin">
     <div class="ovh"><h2 id="fvt" style="margin:0">Ver y filtrar</h2><button class="x" id="fvx" aria-label="Cerrar" style="position:static">✕</button></div>

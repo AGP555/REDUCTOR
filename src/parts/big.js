@@ -29,14 +29,32 @@ async function*csvChunks(f,onp){const enc=await encOf(f),dec=new TextDecoder(enc
     onp(pos/f.size)}
   if(carry){const rows=parseCsv(carry,d).filter(r=>r.length>1||r[0]!=='');if(rows.length)yield{rows,d}}}
 async function mkSink(dir,name){
-  if(dir){const fh=await dir.getFileHandle(name,{create:true}),w=await fh.createWritable();let q=[],n=0;
-    return{write:async s=>{q.push(s);n+=s.length;if(n>4e6){await w.write(q.join(''));q=[];n=0}},close:async()=>{if(q.length)await w.write(q.join(''));await w.close();return null},where:dir.name+'/'+name}}
+  if(dir){const fh=await dir.getFileHandle(name,{create:true}),w=await fh.createWritable();let q=[],n=0;const fl=async()=>{if(q.length){await w.write(q.join(''));q=[];n=0}};
+    return{write:async s=>{q.push(s);n+=s.length;if(n>4e6)await fl()},writeBytes:async u=>{await fl();await w.write(u)},close:async()=>{await fl();await w.close();return null},where:dir.name+'/'+name}}
   let b=new Blob([]),q=[],n=0;
-  return{write:async s=>{q.push(s);n+=s.length;if(n>16e6){b=new Blob([b,q.join('')]);q=[];n=0}},close:async()=>new Blob([b,q.join('')],{type:'text/csv;charset=utf-8'}),where:''}}
+  return{write:async s=>{q.push(s);n+=s.length;if(n>16e6){b=new Blob([b,q.join('')]);q=[];n=0}},writeBytes:async u=>{b=new Blob([b,q.join(''),u]);q=[];n=0},
+    close:async mime=>new Blob([b,q.join('')],{type:mime||'text/csv;charset=utf-8'}),where:''}}
+const NUMRE=/^-?(\d{1,3}(\.\d{3})+(,\d+)?|\d+([.,]\d+)?)$/;
+function pqTypeOf(vals,typed,name){const nn=vals.filter(v=>v!=null&&v!=='');if(!nn.length)return'STRING';if(nn.every(v=>typeof v==='number'))return'DOUBLE';if(nn.every(v=>typeof v==='boolean'))return'BOOLEAN';
+  if(typed||KEYW.test(name||''))return'STRING';
+  if(nn.every(v=>typeof v==='number'||typeof v==='string'&&NUMRE.test(v.trim())&&!/^-?0\d/.test(v.trim())))return'NUM';return'STRING'}
+function pqConv(v,t){if(v==null||v==='')return null;
+  if(t==='DOUBLE'||t==='NUM'){if(typeof v==='number')return v;const x=asNum(v);return isNaN(x)?null:x}
+  if(t==='BOOLEAN')return typeof v==='boolean'?v:null;
+  return v instanceof Date?csvCell(v):typeof v==='object'?JSON.stringify(v):String(v)}
+async function mkPqWriter(sink){const PQ=await getPq();let pw=null,w=null,types=null,names=null;
+  const init=(hdr,rows,typed)=>{names=headers(hdr);types=names.map((nm,i)=>pqTypeOf(rows.slice(0,5000).map(r=>r[i]),typed,nm));
+    const schema=PQ.schemaFromColumnData({columnData:names.map((name,i)=>({name,data:[],type:types[i]==='NUM'?'DOUBLE':types[i]}))});
+    w=new PQ.ByteWriter(1<<20);w.flush=()=>{if(w.index>4e6){const u=new Uint8Array(w.buffer,0,w.index).slice();w.index=0;return sink.writeBytes(u)}};
+    pw=new PQ.ParquetWriter({writer:w,schema})};
+  let H=null;
+  return{async write(hdr,rows,typed){H=hdr;if(!rows.length)return;if(!pw)init(hdr,rows,typed);
+      await pw.write({columnData:names.map((name,i)=>({name,data:rows.map(r=>pqConv(r[i],types[i]))})),rowGroupSize:rows.length})},
+    async close(){if(!pw)init(H||[],[]);pw.finish();await sink.writeBytes(new Uint8Array(w.buffer,0,w.index).slice());return sink.close('application/vnd.apache.parquet')}}}
 const decFix=r=>r.map(v=>typeof v==='string'&&/^-?\d+\.\d+$/.test(v)?v.replace('.',','):v);
 async function runBig(list,dir){
   const groups=new Map();let k=0;
-  const fin=async g=>{const blob=await g.sink.close();const name=g.name+'.csv';const o=blob?{name,blob}:{name,saved:g.sink.where};
+  const fin=async g=>{const blob=g.pq?await g.pq.close():await g.sink.close();const name=g.name+'.'+g.ext;const o=blob?{name,blob}:{name,saved:g.sink.where};
     g.d0.outs=[o];g.d0.status='done';const n=g.rows.toLocaleString('es-ES');
     for(const d of g.docs){if(d.status==='err')continue;d.note=(g.docs.length>1?`Unido con ${g.docs.length-1} archivo${g.docs.length>2?'s':''} más en «${name}»: `:'Procesado por partes: ')+n+' filas.'+(o.saved?' Guardado en «'+o.saved+'».':'');if(d!==g.d0){d.status='merged';d.outs=null}}};
   for(const d of list){d.status='work';d.step='Preparando';d.pct=0;d.outs=null;d.note='';drender();
@@ -52,9 +70,10 @@ async function runBig(list,dir){
             if(!g){const many=merge;g={docs:[],d0:d,rows:0,src:many&&addSrc,name:'',hdr:out[0]};
               g.name=many?'consolidado'+(d.tpl?'_'+safe(d.tpl).replace(/\s+/g,'_'):''):base(d.file.name)+(d.sheets.length>1?'_'+safe(s.name):'')+(f&&isOn(f)?'_filtrado':'');
               if(many&&[...groups.values()].some(x=>x.name===g.name))g.name+='_'+(++k);
-              g.sink=await mkSink(dir,g.name+'.csv');await g.sink.write('﻿'+toCsv([g.src?['Archivo',...out[0]]:out[0]]));groups.set(key,g)}
+              g.ext=(d.fmt&&CAN.sheet.includes(d.fmt)?d.fmt:target)==='parquet'?'parquet':'csv';g.ohdr=g.src?['Archivo',...out[0]]:out[0];
+              g.sink=await mkSink(dir,g.name+'.'+g.ext);if(g.ext==='parquet'){g.pq=await mkPqWriter(g.sink);await g.pq.write(g.ohdr,[])}else await g.sink.write('﻿'+toCsv([g.ohdr]));groups.set(key,g)}
             if(!g.docs.includes(d))g.docs.push(d)}
-          const body=out.slice(1);if(body.length){const fx=ch.typed||ch.d===';'?body:body.map(decFix);await g.sink.write(toCsv(g.src?fx.map(r=>[label,...r]):fx));g.rows+=body.length}
+          const body=out.slice(1);if(body.length){const fx=ch.typed||ch.d===';'?body:body.map(decFix),rr=g.src?fx.map(r=>[label,...r]):fx;if(g.pq)await g.pq.write(g.ohdr,rr,!!ch.typed);else await g.sink.write(toCsv(rr));g.rows+=body.length}
           dpaint()}}
       d.step='';d.pct=0;
       if(!merge)for(const g of groups.values())if(g.d0===d&&!g.done){g.done=true;await fin(g)}}
@@ -66,9 +85,9 @@ async function runBig(list,dir){
 function bigSet(){const tab=docs.filter(d=>TAB.includes(d.kind)&&d.status!=='err'&&!d.outs&&d.status!=='merged');const bigs=tab.filter(isBig);
   if(!bigs.length)return null;const list=merge?tab:bigs;return{list,tot:list.reduce((s,d)=>s+(d.file.size||0),0),pq:list.some(isPq)}}
 function bigAsk(b){const fs=!!window.showDirectoryPicker,mob=matchMedia('(pointer:coarse)').matches;
-  $('bigtx').innerHTML=`Vas a procesar <b>${gb(b.tot)}</b> de tablas${b.pq?' (en Parquet comprimido, que ocupan mucho más al abrirlos)':''}. Uso el <b>modo para archivos grandes</b>: se leen por partes, se aplican los filtros y plantillas, y el resultado se va guardando en un archivo <b>CSV</b> sin cargarlo todo en memoria. Tarda más o menos 1 minuto por cada GB. No cierres la página mientras tanto.`+
+  $('bigtx').innerHTML=`Vas a procesar <b>${gb(b.tot)}</b> de tablas${b.pq?' (en Parquet comprimido, que ocupan mucho más al abrirlos)':''}. Uso el <b>modo para archivos grandes</b>: se leen por partes, se aplican los filtros y plantillas, y el resultado se va guardando en un archivo <b>${target==='parquet'?'Parquet':'CSV'}</b> sin cargarlo todo en memoria. Tarda más o menos 1 minuto por cada GB. No cierres la página mientras tanto.`+
     (fs?` Al pulsar el botón, elige la carpeta donde quieres guardar el resultado.`:`<br><b>Ojo:</b> este navegador no deja guardar directamente en una carpeta, así que el resultado se junta al final y con tanto volumen puede quedarse sin memoria. Mejor hazlo en el ordenador con Chrome o Edge.`)+
-    (mob?`<br><b>Estás en el móvil:</b> para archivos de este tamaño es mucho mejor el ordenador.`:'')+`<br><span class="note">Con este volumen el resultado sale siempre en CSV: Excel no admite más de 1.048.576 filas, y Parquet, Markdown o JSON necesitarían tenerlo todo en memoria.</span>`;
+    (mob?`<br><b>Estás en el móvil:</b> para archivos de este tamaño es mucho mejor el ordenador.`:'')+`<br><span class="note">Con este volumen el resultado sale en Parquet si lo has elegido (ocupa mucho menos) y si no en CSV: Excel no admite más de 1.048.576 filas, y Markdown o JSON necesitarían tenerlo todo en memoria.</span>`;
   $('bigok').textContent=fs?'Elegir carpeta y empezar':'Empezar';$('bigbox').hidden=false;$('bigbox').scrollIntoView({behavior:'smooth',block:'center'})}
 $('bigno').addEventListener('click',()=>{$('bigbox').hidden=true});
 $('bigok').addEventListener('click',async()=>{let dir=null;

@@ -12,12 +12,12 @@ const safe=s=>String(s).replace(/[\\/:*?"<>|]+/g,'_').trim()||'hoja';
 const tabs=$('tabs');
 function show(t){
   for(const b of tabs.children)b.setAttribute('aria-pressed',b.dataset.t===t);
-  $('tMedia').hidden=t!=='media';$('tDocs').hidden=t!=='docs';document.querySelector('.foot').hidden=t!=='media';
+  $('tMedia').hidden=t!=='media';$('tDocs').hidden=t!=='docs';$('tView').hidden=t!=='view';$('folder').hidden=t==='view';document.querySelector('.foot').hidden=t!=='media';
   document.body.style.paddingBottom=t==='media'?'':'40px';
   try{localStorage.setItem('reductor-tab',t)}catch(e){}
 }
 tabs.addEventListener('click',e=>{const b=e.target.closest('button');if(b)show(b.dataset.t)});
-try{const t=localStorage.getItem('reductor-tab');if(t==='docs')show('docs')}catch(e){}
+try{const t=localStorage.getItem('reductor-tab');if(t==='docs'||t==='view')show(t)}catch(e){}
 
 /* ---- carga perezosa de librerías ---- */
 const loaded={};
@@ -551,6 +551,7 @@ $('dsrc').addEventListener('change',e=>{addSrc=e.target.checked;try{localStorage
 $('dsrc').checked=addSrc;window.__docs.setMerge=setMerge;
 /*BIG_JS*/
 /*CROSS_JS*/
+/*VIEW_JS*/
 setFmt(target);setMerge(merge);
 }
 </script>
