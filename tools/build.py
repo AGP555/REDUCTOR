@@ -6,7 +6,7 @@ from cryptography.hazmat.primitives import hashes
 code=sys.argv[1]; root=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out=os.path.join(root,'docs'); os.makedirs(out,exist_ok=True)
 app=open(os.path.join(root,'src','app.html'),encoding='utf-8').read()
-for k,f in (('<!--ERRORS_JS-->','errors.js'),('<!--DOCS_HTML-->','docs.html'),('<!--DOCS_JS-->','docs.js'),('/*BIG_JS*/','big.js'),('/*CROSS_JS*/','cross.js'),('/*VIEW_JS*/','view.js'),('<!--FOLDER_JS-->','folder.js')):
+for k,f in (('<!--ERRORS_JS-->','errors.js'),('<!--DOCS_HTML-->','docs.html'),('<!--DOCS_JS-->','docs.js'),('/*BIG_JS*/','big.js'),('/*CROSS_JS*/','cross.js'),('/*VIEW_JS*/','view.js'),('<!--FOLDER_JS-->','folder.js'),('/*IOSGUIDE*/','iosguide.js')):
     assert k in app; app=app.replace(k,open(os.path.join(root,'src','parts',f),encoding='utf-8').read())
 import datetime
 ver=base64.urlsafe_b64encode(os.urandom(6)).decode()
@@ -19,7 +19,7 @@ salt=base64.b64decode(open(sp).read().strip()); iv=os.urandom(12); ITER=600000  
 key=PBKDF2HMAC(algorithm=hashes.SHA256(),length=32,salt=salt,iterations=ITER).derive(code.encode())
 ct=AESGCM(key).encrypt(iv,app,None)
 b=lambda x:base64.b64encode(x).decode()
-shell=open(os.path.join(root,'src','shell.html')).read()
+shell=open(os.path.join(root,'src','shell.html')).read().replace('/*IOSGUIDE*/',open(os.path.join(root,'src','parts','iosguide.js'),encoding='utf-8').read())
 shell=shell.replace('__PAYLOAD__',json.dumps({'s':b(salt),'i':b(iv),'n':ITER,'c':b(ct)}))
 open(os.path.join(out,'index.html'),'w').write(shell)
 shutil.copytree(os.path.join(root,'src','static'),out,dirs_exist_ok=True)

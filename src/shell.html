@@ -24,6 +24,7 @@ label{display:flex;gap:10px;align-items:center;justify-content:center;margin:14p
 label input{width:22px;height:22px;accent-color:#ff8a1f}
 button{width:100%;min-height:52px;border:0;border-radius:14px;background:#1c1b1a;color:#fff;font:700 17px system-ui,sans-serif;cursor:pointer}
 button:disabled{opacity:.5}
+.sec{background:#fff;color:#1c1b1a;border:1px solid #e3ddd4;margin-top:14px}.sec[hidden]{display:none}
 .err{color:#b91c1c;min-height:24px;margin-top:12px;font-size:15px}
 </style>
 </head>
@@ -33,17 +34,22 @@ button:disabled{opacity:.5}
   <h1>Kubo</h1>
   <p>Escribe el código de acceso para entrar.</p>
   <input id="code" type="password" autocomplete="current-password" aria-label="Código de acceso" required>
-  <label><input type="checkbox" id="rem" checked> Recordar en este móvil</label>
+  <label><input type="checkbox" id="rem" checked> Recordar en este dispositivo</label>
   <button id="go">Entrar</button>
   <div class="err" id="err" role="alert"></div>
+  <button type="button" class="sec" id="ins" hidden>Instalar Kubo en este dispositivo</button>
 </form>
+<script>/*IOSGUIDE*/</script>
 <script>
 {
 const P=__PAYLOAD__;
 const d=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const e=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
 const K='reductor-clave';
-addEventListener('beforeinstallprompt',ev=>{ev.preventDefault();window.__bip=ev});
+const ins=document.getElementById('ins'),sa=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+addEventListener('beforeinstallprompt',ev=>{ev.preventDefault();window.__bip=ev;if(!sa)ins.hidden=false});
+if(window.kuboIOS&&!sa){ins.hidden=false;ins.textContent='Instalar Kubo en el iPhone o iPad'}
+ins.addEventListener('click',async()=>{const e=window.__bip;if(e){e.prompt();try{const r=await e.userChoice;if(r.outcome==='accepted'){window.__bip=null;ins.hidden=true}}catch(x){}}else if(window.kuboGuide)window.kuboGuide()});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).catch(()=>{});
 async function open(key){
   const buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:d(P.i)},key,d(P.c));
